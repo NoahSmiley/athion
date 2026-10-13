@@ -11,8 +11,8 @@ export default function PrivacyPage() {
         <li>Short-lived authentication, password-reset, security, and operational logs.</li>
       </ul>
 
-      <h2>Athion Music app</h2>
-      <p>Athion Music is a player for the media library on an Athion server. When you use it, the server stores:</p>
+      <h2>Volumes app</h2>
+      <p>Volumes is a player for the media library on an Athion server. When you use it, the server stores:</p>
       <ul>
         <li>Your playback position and listening history for music and audiobooks, so you can resume across devices.</li>
         <li>If you connect Spotify: an access token for your Spotify account, used only to show your own playlists, saved albums, top artists, recently played, and followed artists inside the app. Spotify data is read on demand and cached briefly; it is never sold, shared, or used for advertising. Disconnect at any time from the app&apos;s Home screen, which deletes the token.</li>

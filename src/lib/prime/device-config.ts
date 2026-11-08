@@ -1,5 +1,4 @@
 import { ensureUser, issueUserToken, jellyfinLanUrl, jellyfinPublicUrl } from "@/lib/jellyfin/admin";
-import { ensureLiveUser } from "@/lib/live/dispatcharr";
 
 export interface PrimeMember {
   id: string;
@@ -36,16 +35,7 @@ export function primeFlags(appVersion: string | null): {
  * (first activation) and renew (silent recovery), so a renewed device ends
  * up in exactly the state a fresh activation would.
  *
- * Live TV: each member gets their own Dispatcharr credential — one lost or
- * leaked device revokes one member, not the whole household. If provisioning
- * fails the shared env credential keeps onboarding alive rather than failing
- * the activation over the lineup — but the payload SAYS so
- * (`liveProvisioning: "shared"`), the failure is logged as an error, and the
- * next renew retries the member credential.
- *
- * Home network: the AthionCast origin (LAN un-hairpin + server DVR) is handed
- * out when configured. Off the LAN the TV's reachability probe fails once and
- * it falls back to the tunnel, so remote members lose nothing.
+ * Live TV was retired on 2026-11-07, so the payload carries Jellyfin only.
  */
 export async function buildPrimeConfig(
   member: PrimeMember,
@@ -65,34 +55,6 @@ export async function buildPrimeConfig(
       deviceId,
     },
   };
-
-  const xtreamBase = process.env.XTREAM_BASE_URL?.replace(/\/+$/, "");
-  if (xtreamBase) {
-    let live = null;
-    let liveError: unknown = null;
-    try {
-      live = await ensureLiveUser(member.id, member.username);
-    } catch (error) {
-      liveError = error;
-      console.error(
-        `[prime] live-TV provisioning failed for ${member.email} (${deviceId}); handing out the SHARED credential:`,
-        error
-      );
-    }
-    const username = live?.username ?? process.env.XTREAM_USERNAME;
-    const password = live?.password ?? process.env.XTREAM_PASSWORD;
-    if (username && password) {
-      config.xtream = { url: xtreamBase, username, password };
-      config.liveProvisioning = live ? "member" : "shared";
-      if (!live && liveError) config.liveProvisioningError = String(liveError).slice(0, 200);
-    }
-  }
-
-  const castUrl = process.env.ATHIONCAST_URL?.replace(/\/+$/, "");
-  const castToken = process.env.ATHIONCAST_TOKEN;
-  if (castUrl && castToken) {
-    config.athionCast = { url: castUrl, token: castToken };
-  }
 
   return config;
 }

@@ -6,7 +6,7 @@ export const metadata: Metadata = {
     default: "Athion",
     template: "%s | Athion",
   },
-  description: "Active Athion projects and services.",
+  description: "Volumes, Prime, Flux and the homelab behind them.",
 };
 
 export const viewport: Viewport = {

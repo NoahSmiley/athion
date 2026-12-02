@@ -18,20 +18,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <>
-      <div className="main-sidebar">
-        <Navbar initialUser={initialUser} />
-      </div>
-      <div className="main-stage">
-        <main>
-          <div className="admin-page">
-            <AdminNav />
-            {children}
-          </div>
-        </main>
-      </div>
-      <div className="main-footer-wrap">
-        <Footer />
-      </div>
+      <Navbar initialUser={initialUser} />
+      <main className="site-main site-main-narrow site-main-admin">
+        <div className="admin-page">
+          <AdminNav />
+          {children}
+        </div>
+      </main>
+      <Footer />
     </>
   );
 }

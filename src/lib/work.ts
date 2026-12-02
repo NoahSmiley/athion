@@ -216,11 +216,11 @@ export const projects: Project[] = [
   },
   {
     slug: "flux",
-    headline: "Flux: group chat with encrypted calls",
+    headline: "Flux: group chat with voice and video",
     name: "Flux",
     kind: "App",
-    summary: "Group chat with encrypted calls, screen sharing and music you listen to together.",
-    lede: "A desktop chat app for a small group: servers and channels, encrypted voice and video, and private messages only the two of you can read.",
+    summary: "Group chat with voice rooms, screen sharing and music you listen to together.",
+    lede: "A desktop chat app for a small group: servers and channels, voice and video rooms, and private messages only the two of you can read.",
     status: "Archived",
     stat: "297 commits",
     tags: ["Mac", "Windows", "iPhone", "2026"],
@@ -244,8 +244,8 @@ export const projects: Project[] = [
         id: "encryption",
         heading: "Encryption",
         body: [
-          "Each person's key pair is made on their own device and the private half never leaves it. Direct messages are end-to-end encrypted with keys derived between the two people, and calls are encrypted with a key only the server's members hold.",
-          "Text channels are protected in transit and stored so they can be searched.",
+          "Each person's key pair is made on their own device and the private half never leaves it. Direct messages are end-to-end encrypted with keys derived between the two people.",
+          "Text channels, voice and video are encrypted in transit; text is stored so it can be searched.",
         ],
         figure: {
           layout: "wide",

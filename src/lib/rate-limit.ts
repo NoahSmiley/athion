@@ -22,12 +22,11 @@ export function checkRateLimit(
   return { ok: true, remaining: maxRequests - b.count, retryAfterMs: 0 };
 }
 
-// Pull the client IP out of a Next.js Request. Behind Cloudflare (which we
-// are), `cf-connecting-ip` is authoritative. Behind Caddy locally, fall back
-// to `x-forwarded-for`.
+// The client IP for a request. athion.me is served by Caddy directly (no CDN in
+// front since 2026-09-23); Caddy overwrites X-Forwarded-For with the address it
+// actually received the connection from, so its first entry can be trusted.
+// Headers a client can set itself, like cf-connecting-ip, cannot.
 export function clientIp(request: Request): string {
-  const cf = request.headers.get("cf-connecting-ip");
-  if (cf) return cf.trim();
   const fwd = request.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0]!.trim();
   return "unknown";

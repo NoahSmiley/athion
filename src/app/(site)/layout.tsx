@@ -1,5 +1,5 @@
-import { SiteChrome } from "@/components/site/chrome";
+import { Shell } from "@/components/oai/shell";
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
-  return <SiteChrome>{children}</SiteChrome>;
+  return <Shell>{children}</Shell>;
 }

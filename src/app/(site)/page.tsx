@@ -1,77 +1,45 @@
-import Link from "next/link";
-import { HeroSearch } from "@/components/site/hero-search";
-import { FeatureCard, GridCard, RowCard, SectionHead, SideCard } from "@/components/site/cards";
+import { Hero } from "@/components/oai/hero";
+import { Cta, Featured, NewsGrid, Rail, type Card } from "@/components/oai/blocks";
 import { getProject, projects, updates } from "@/lib/work";
+import { art } from "@/lib/art";
 
-const inside = [
-  {
-    href: "/volumes#music",
-    title: "Lossless music that shows you what you are hearing",
-    tag: "Music",
-    media: { src: "/work/volumes/iphone-nowplaying", alt: "The Volumes player on iPhone", w: 660, h: 1434, fit: "device" as const },
-  },
-  {
-    href: "/volumes#audiobooks",
-    title: "Audiobooks, and 1,615 nights of late-night radio",
-    tag: "Audiobooks",
-    media: { src: "/work/volumes/iphone-bookplayer", alt: "The Volumes audiobook player on iPhone", w: 660, h: 1434, fit: "device" as const },
-  },
-  {
-    href: "/volumes#read-along",
-    title: "Books that turn their own pages while the narrator reads",
-    tag: "Books",
-    media: { src: "/work/volumes/ipad-reader", alt: "The Volumes reader on iPad", w: 1032, h: 1376, fit: "device" as const },
-  },
-];
-
+// openai.com's homepage, block for block: hero, pinned featured tile with
+// side stories, "Recent news" rows, a three-up rail, then the CTA box.
 export default function HomePage() {
-  const feature = getProject("volumes")!;
-  const side = projects.filter((p) => p.slug !== "volumes");
+  const volumes = getProject("volumes")!;
+  const main: Card = {
+    href: "/volumes",
+    title: volumes.headline,
+    tag: volumes.kind,
+    date: volumes.updated,
+    extra: "Invite only",
+    media: art.volumesFeature,
+    mobileMedia: art.volumesFeatureTall,
+  };
+  const side: Card[] = projects
+    .filter((p) => p.slug !== "volumes")
+    .map((p, i) => ({
+      href: `/${p.slug}`,
+      title: p.headline,
+      tag: p.kind,
+      date: p.updated,
+      more: i === 0 ? "See how it works" : undefined,
+      media: art.cards[p.slug],
+    }));
+  const news: Card[] = updates.map((u, i) => ({ href: u.href, title: u.title, tag: u.tag, date: u.date, media: art.news[i] }));
+  const inside: Card[] = [
+    { href: "/volumes#music", title: "Lossless music that shows you what you are hearing", tag: "Music", media: art.inside[0] },
+    { href: "/volumes#audiobooks", title: "Audiobooks, and 1,615 nights of late-night radio", tag: "Audiobooks", media: art.inside[1] },
+    { href: "/volumes#read-along", title: "Books that turn their own pages while the narrator reads", tag: "Books", media: art.inside[2] },
+  ];
 
   return (
-    <div className="home">
-      <HeroSearch />
-
-      <section className="feature-grid" aria-label="Featured">
-        <div className="feature-main">
-          <FeatureCard project={feature} />
-        </div>
-        <div className="feature-side">
-          {side.map((p, i) => (
-            <SideCard key={p.slug} project={p} linkLabel={i === 0 ? "Open the project" : undefined} />
-          ))}
-        </div>
-      </section>
-
-      <section className="home-section" aria-labelledby="latest">
-        <SectionHead title="Latest" />
-        <div className="row-grid" id="latest">
-          {updates.map((u) => (
-            <RowCard key={`${u.date}-${u.title}`} update={u} />
-          ))}
-        </div>
-      </section>
-
-      <section className="home-section" aria-label="Inside Volumes">
-        <SectionHead title="Inside Volumes" href="/volumes" linkLabel="View all" />
-        <div className="card-grid">
-          {inside.map((c) => (
-            <GridCard key={c.href} href={c.href} media={c.media} title={c.title} tag={c.tag} />
-          ))}
-        </div>
-      </section>
-
-      <section className="home-section">
-        <div className="cta-box">
-          <div className="cta-inner">
-            <h2 className="t-h2">Have an access code?</h2>
-            <p className="cta-text">Athion accounts are invite only. One account signs in to Volumes, Prime and this site.</p>
-            <div className="cta-actions">
-              <Link href="/signup" className="pill pill-fill pill-40">Create account</Link>
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+    <article className="flex min-w-0 flex-col gap-20 @md:gap-30" data-full-grid-content="false">
+      <Hero />
+      <Featured main={main} side={side} />
+      <NewsGrid title="Latest" items={news} />
+      <Rail title="Inside Volumes" href="/volumes" link="View all" items={inside} />
+      <Cta title="Have an access code?" action="Create account" href="/signup" />
+    </article>
   );
 }

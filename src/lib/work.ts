@@ -33,6 +33,8 @@ export type Project = {
   summary: string; // one line for cards
   lede: string; // subtitle on the project page
   status: string;
+  stat: string; // short figure beside the action, e.g. "979 commits"
+  tags: string[];
   updated: string; // ISO date of the latest work
   action?: { label: string; href: string; external?: boolean };
   cover: Media; // 16:9 or wider, used for the page hero and the featured tile
@@ -60,6 +62,9 @@ const m = (slug: string, name: string, alt: string, w: number, h: number, extra:
 const phone = (name: string, alt: string, caption?: string) =>
   m("volumes", name, alt, 660, 1434, { fit: "device", caption });
 
+// Square device compositions (public/work/art) used in two-up figures.
+const shot = (name: string, alt: string, caption?: string): Media => ({ src: `/work/art/${name}`, alt, w: 1600, h: 1600, caption });
+
 export const projects: Project[] = [
   {
     slug: "volumes",
@@ -69,8 +74,10 @@ export const projects: Project[] = [
     summary: "Music, audiobooks and books in one app, with your place kept on every device.",
     lede: "A player for the music, audiobooks and books on an Athion server, built for iPhone, iPad, Mac and Windows.",
     status: "TestFlight",
+    stat: "979 commits",
+    tags: ["iPhone", "iPad", "Mac", "Windows", "2026"],
     updated: "2026-10-27",
-    action: { label: "Invite only, through TestFlight", href: "/signup" },
+    action: { label: "Join with an access code", href: "/signup" },
     cover: m("volumes", "hero", "Volumes on a Mac, an iPad and an iPhone", 2400, 1350, { pos: "74% 50%" }),
     card: m("volumes", "iphone-nowplaying", "Volumes on iPhone, playing an album", 660, 1434, { fit: "device" }),
     sections: [
@@ -84,8 +91,8 @@ export const projects: Project[] = [
         figure: {
           layout: "pair",
           items: [
-            phone("iphone-home", "The Volumes home screen on iPhone", "Home: jump back in, top artists, new releases."),
-            phone("iphone-nowplaying", "The Volumes player on iPhone", "The player, with the quality of the file on screen."),
+            shot("dev-iphone-home", "The Volumes home screen on iPhone", "Home: jump back in, top artists, new releases."),
+            shot("inside-music", "The Volumes player on iPhone", "The player, with the quality of the file on screen."),
           ],
         },
       },
@@ -111,8 +118,8 @@ export const projects: Project[] = [
         figure: {
           layout: "pair",
           items: [
-            phone("iphone-books", "The Books tab on iPhone", "Books: continue, your shelf, recommendations."),
-            phone("iphone-bookplayer", "The audiobook player on iPhone", "The book player."),
+            shot("dev-iphone-books", "The Books tab on iPhone", "Books: continue, your shelf, recommendations."),
+            shot("inside-audiobooks", "The audiobook player on iPhone", "The book player."),
           ],
         },
       },
@@ -137,8 +144,8 @@ export const projects: Project[] = [
         figure: {
           layout: "pair",
           items: [
-            m("volumes", "ipad-home", "Volumes on iPad", 1032, 1376, { fit: "device", caption: "iPad, with the sidebar." }),
-            m("volumes", "ipad-reader", "The iPad book reader", 1032, 1376, { fit: "device", caption: "The reader." }),
+            shot("dev-ipad-home", "Volumes on iPad", "iPad, with the sidebar."),
+            shot("inside-books", "The iPad book reader", "The reader."),
           ],
         },
       },
@@ -160,6 +167,8 @@ export const projects: Project[] = [
     summary: "Movies and shows from the home library, on Apple TV and the web.",
     lede: "A native Apple TV app for the film and TV library on the rack, with a web version for everywhere else.",
     status: "Private",
+    stat: "Invite only",
+    tags: ["Apple TV", "Web", "2026"],
     updated: "2026-09-03",
     action: { label: "Open prime.athion.me", href: "https://prime.athion.me", external: true },
     cover: m("prime", "cover", "The Prime home screen on Apple TV", 1280, 720),
@@ -213,6 +222,8 @@ export const projects: Project[] = [
     summary: "Group chat with encrypted calls, screen sharing and music you listen to together.",
     lede: "A desktop chat app for a small group: servers and channels, encrypted voice and video, and private messages only the two of you can read.",
     status: "Archived",
+    stat: "297 commits",
+    tags: ["Mac", "Windows", "iPhone", "2026"],
     updated: "2026-03-18",
     cover: m("flux", "chat", "A Flux server with the general channel open", 1600, 1000),
     card: m("flux", "voice-square", "A Flux voice room with four people connected", 1400, 1400),
@@ -270,6 +281,8 @@ export const projects: Project[] = [
     summary: "The rack in the house that runs athion.me, Volumes and Prime.",
     lede: "One 42U cabinet: the server, network and power behind every service on this site.",
     status: "Running",
+    stat: "All services",
+    tags: ["Proxmox", "UniFi", "2026"],
     updated: "2026-11-07",
     action: { label: "Service status", href: "https://status.athion.me", external: true },
     cover: m("homelab", "cover", "A 3D model of the Athion rack, front view", 1600, 1000, { pos: "32% 50%" }),

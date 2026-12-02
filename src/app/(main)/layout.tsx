@@ -1,6 +1,6 @@
-import { SiteChrome } from "@/components/site/chrome";
+import { Shell } from "@/components/oai/shell";
 
-// Account, policy and admin-adjacent pages: same chrome, one readable column.
+// Account and policy pages: same shell, one readable column.
 export default function MainLayout({ children }: { children: React.ReactNode }) {
-  return <SiteChrome narrow>{children}</SiteChrome>;
+  return <Shell narrow>{children}</Shell>;
 }

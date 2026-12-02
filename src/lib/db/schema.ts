@@ -98,3 +98,18 @@ export const primeTelemetry = pgTable("prime_telemetry", {
   message: text("message").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// One-time codes for signing in to Athion apps (Flux) through the browser: the app
+// starts a code, the user approves it here, and the app polls for a short-lived
+// token it can only use to read who signed in. The table predates this schema
+// file's cleanup, so its columns follow the original migration.
+export const ideAuthCodes = pgTable("ide_auth_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  code: text("code").notNull().unique(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  /** SHA-256 of the token handed to the app, set when the app collects it. */
+  token: text("token"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

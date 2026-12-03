@@ -13,6 +13,7 @@ import { figLivingRoom, figPrimeCard, figWebPlayer } from "@/components/door/fig
 import { figHeadset } from "@/components/door/figs/flux-more";
 import { figUiActivate, figUiPlayback, figUiWeb } from "@/components/door/figs/prime-ui";
 import { figUiKeys, figUiVoiceRoom } from "@/components/door/figs/flux-ui";
+import { figFluxPerf } from "@/components/door/figs/flux-perf";
 import { figUiAudiobooks, figUiReadAlong, figUiReader, figUiSignal } from "@/components/door/figs/volumes-ui";
 import { figUiContainers } from "@/components/door/figs/homelab-ui";
 
@@ -57,6 +58,7 @@ export const FIGURES = {
   fluxapp: figFluxApp,
   keys: figUiKeys,
   voiceRoom: figUiVoiceRoom,
+  fluxPerf: figFluxPerf,
   // Homelab page
   cabinet: figCabinet,
   containers: figUiContainers,

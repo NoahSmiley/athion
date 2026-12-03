@@ -91,7 +91,8 @@ html:has(.door) { background: #111c38; }
 
 .door-title { margin: 0; font-size: clamp(2.6rem, 1.5rem + 3.9vw, 5.5rem); line-height: 1.04; letter-spacing: -0.035em; font-weight: 500; text-wrap: balance; text-shadow: 0 2px 40px rgba(8, 14, 34, 0.6); }
 .door-title-sm { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.75rem); letter-spacing: -0.03em; }
-.door-dim { color: rgba(255, 255, 255, 0.5); }
+.door-name { font-size: clamp(5rem, 2.4rem + 10vw, 11rem); line-height: 0.95; font-weight: 600; letter-spacing: -0.045em; }
+.door:has(.door-panel[data-mode="code"]) .door-mark { visibility: hidden; }
 .door-lede { max-width: 27em; margin: 24px 0 0; color: rgba(255, 255, 255, 0.72); font-size: var(--type-p1-size, 17px); line-height: var(--type-p1-line, 28px); letter-spacing: -0.01em; text-wrap: pretty; }
 .door-eyebrow, .door-seat { margin: 0 0 18px; color: rgba(255, 214, 160, 0.9); font-size: 13px; font-weight: 500; letter-spacing: 0.02em; }
 .door-seat { padding: 7px 14px; border: 1px solid rgba(255, 214, 160, 0.3); border-radius: 2.5rem; font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0.08em; }

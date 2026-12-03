@@ -164,12 +164,8 @@ export function Door({
     <div className="door-panel" data-mode={mode}>
       {mode === "code" && (
         <>
-          <h1 className="door-title">
-            Made with care.
-            <br />
-            <span className="door-dim">Shared with few.</span>
-          </h1>
-          <p className="door-lede">Athion makes private software for music, books, film and conversation. Designed, built and hosted entirely in-house.</p>
+          <h1 className="door-title door-name">Athion</h1>
+          <p className="door-lede">Private software for music, books, film and conversation. Designed, built and hosted entirely in-house.</p>
           {open ? (
             <>
               <form

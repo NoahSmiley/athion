@@ -14,16 +14,26 @@ Then `cwebp -q 85 out.png -o ../../public/work/art/volumes-feature.webp` plus an
 Sizes: `volumes-feature` 2400x1350, `volumes-feature-tall` 1600x2000, cards and
 `inside-*` / `dev-*` 1600x1600, `news-*` 800x800.
 
-`og.html` renders the link preview, 1200x630, saved as PNG to
+`og.html` renders the link preview (the mark alone on black), 1200x630, saved as PNG to
 `src/app/opengraph-image.png` (Next serves it as og:image on every page).
 
 ## The mark (`mark/`)
 
 `mark/mark.js` builds the Athion mark (a steep rise over a round top, a long
-fall, then a level line) on Neuralink's 56 x 35 grid with a 2.2 stroke;
-`mark({ x0: 1.2, ax: 6.8, tx: 34, R: 5.6 })` is the chosen version, and `sw`
-changes the stroke for the icons (4.4 for `src/app/icon.svg`, 3.4 for the
-home-screen icon). The left leg's flat end is a filled wedge, never a clip: Safari
+fall, then a level line) on Neuralink's 56 x 35 grid; the stroke grows inward so the outer edge stays put.
+`mark({ x0: 1.2, ax: 6.8, tx: 34, R: 5.6, sw: 3 })` is the site's mark (3 matches
+the weight Neuralink's mark reads at in a header), 5.6 for `src/app/icon.svg`, 4.4
+for the home-screen icon. The left leg's flat end is a filled wedge, never a clip: Safari
 clips a stroked path to its geometry and flattens the round top. Paste the output
 paths into `src/components/brand/mark.tsx`. `mark/apple-icon.html` renders
 `src/app/apple-icon.png` at 180x180 with `render.mjs`.
+
+## The landing's drawings
+
+`src/components/door/plotter.ts` is the pen; the figures are in
+`src/components/door/figs/` (`products.ts`: the phone, the book, Prime's box and
+remote, Flux's voice engine; `hardware.ts`: the rack). Each figure returns
+polylines with a kind (outline, detail, fine, dimension, centre line) and
+reference numerals numbered by figure (FIG. 1 uses 10s, FIG. 2 20s...). To look
+at one figure still, bundle a page that calls
+`startPlotter(canvas, pen, { still: true, only: i, fill: true })` with esbuild.

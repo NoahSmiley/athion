@@ -11,7 +11,7 @@ import { useEffect, useRef } from "react";
 const WARM = "255,214,160";
 const COOL = "200,220,255";
 const STAR = "220,230,255";
-const TURN = 96; // seconds per revolution
+const TURN = 140; // seconds per revolution
 
 type Flare = { a: number; r: number; len: number; col: string; ph: number };
 type Twinkle = { x: number; y: number; r: number; ph: number; w: number };
@@ -55,7 +55,7 @@ export function Orbit() {
     };
 
     let W = 0, H = 0, dpr = 1, R = 0, squash = 0.4, k = 1;
-    const tilt = -0.1;
+    let tilt = -0.1;
     let sky: HTMLCanvasElement | null = null;
     let ring: HTMLCanvasElement | null = null;
     let ringScale = 1;
@@ -75,8 +75,17 @@ export function Orbit() {
       c!.width = Math.round(W * dpr);
       c!.height = Math.round(H * dpr);
       const aspect = W / H;
-      squash = Math.min(0.92, Math.max(0.34, 0.62 / aspect));
-      R = aspect >= 1 ? Math.min(W * 0.42, H * 0.9) : W * 0.62;
+      if (aspect < 0.85) {
+        // Portrait (phones): the ring stands upright, its long axis down the
+        // screen, so the whole orbit fits inside the display.
+        R = H * 0.39;
+        squash = Math.min(0.92, (W * 0.88) / (2 * R));
+        tilt = Math.PI / 2 + 0.07;
+      } else {
+        squash = Math.min(0.92, Math.max(0.34, 0.62 / aspect));
+        R = Math.min(W * 0.42, H * 0.9);
+        tilt = -0.1;
+      }
       k = R / 900; // the key art's arcs have a radius of about 900px
       seed = 7;
 
@@ -187,7 +196,7 @@ export function Orbit() {
       px += (tx - px) * Math.min(1, dt * 2.5);
       py += (ty - py) * Math.min(1, dt * 2.5);
       cx = W / 2 + px * 18;
-      cy = H * 0.5 + py * 10;
+      cy = H * (W / H < 0.85 ? 0.47 : 0.5) + py * 10;
       const t = now / 1000;
 
       g!.setTransform(1, 0, 0, 1, 0, 0);
@@ -196,7 +205,7 @@ export function Orbit() {
       if (sky) g!.drawImage(sky, 0, 0);
       g!.globalCompositeOperation = "lighter";
       for (const s of twinkles) {
-        const a = Math.max(0, Math.sin(t * s.w + s.ph)) * 0.55;
+        const a = Math.max(0, Math.sin(t * s.w * 0.6 + s.ph)) * 0.4;
         if (a > 0.02) dot(g!, STAR, s.x * dpr, s.y * dpr, s.r * dpr, a);
       }
 
@@ -214,7 +223,7 @@ export function Orbit() {
 
       for (const f of flares) {
         const p = proj(f.a + phi, f.r);
-        const a = 0.35 + 0.35 * Math.sin(t * 1.7 + f.ph);
+        const a = 0.22 + 0.2 * Math.sin(t * 1.3 + f.ph);
         flare(p.x * dpr, p.y * dpr, f.len * dpr, f.col, a);
       }
 

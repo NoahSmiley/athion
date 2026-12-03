@@ -1,11 +1,14 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Landing } from "@/components/door/landing";
+
+// Draw under the iPhone status bar and tint it with the sky.
+export const viewport: Viewport = { themeColor: "#111c38", viewportFit: "cover" };
 
 export const metadata: Metadata = {
   title: "An invitation to Athion",
-  description: "You've been invited to Athion, a private library of music, film and books.",
+  description: "You've been invited to Athion.",
   robots: { index: false },
-  openGraph: { title: "An invitation to Athion", description: "A private library of music, film and books. By invitation only.", images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "Athion. By invitation only." }] },
+  openGraph: { title: "An invitation to Athion", description: "A small software house. Made with care, shared with few.", images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "Athion. Made with care. Shared with few." }] },
 };
 
 // Invitation links land here as /signup?code=...; the door checks the code

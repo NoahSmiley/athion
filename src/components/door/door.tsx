@@ -3,16 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { SendArrow } from "@/components/oai/icons";
 
-// The front door: one panel that is either asking for an invitation code,
-// opening an accepted invitation into the account form, signing a member in,
-// or greeting a new member by number. Used by the landing page, /signup and
-// /login so all three are the same place.
+// The front door: one panel that introduces Athion with a discreet way in for
+// people holding an invitation, opens an accepted invitation into the account
+// form, signs a member in, or greets a new member by number. The landing page,
+// /signup and /login all render it, so they are the same place.
 
 export type DoorMode = "code" | "join" | "signin" | "welcome";
 
 type Invite = { code: string; from: string | null; expiresAt: string };
 
-const NAMES: Record<string, string> = { "/volumes": "Volumes", "/prime": "Prime", "/flux": "Flux", "/homelab": "The homelab" };
+const NAMES: Record<string, string> = { "/volumes": "Volumes", "/prime": "Prime", "/flux": "Flux", "/homelab": "the homelab" };
 const PRIME_HOSTS = new Set(["prime.athion.me", "labs.athion.me"]);
 
 function safeTarget(redirect: string | null): string {
@@ -29,20 +29,29 @@ function until(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric" });
 }
 
+function Arrow() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path fill="currentColor" d="M6.9 2.15a.6.6 0 0 1 .85 0l3.4 3.43a.6.6 0 0 1 0 .84l-3.4 3.43a.6.6 0 1 1-.85-.84L9.27 6.6H1.4a.6.6 0 0 1 0-1.2h7.87L6.9 2.99a.6.6 0 0 1 0-.84Z" />
+    </svg>
+  );
+}
+
 export function Door({
   mode: initialMode,
   code: initialCode = "",
   redirect = null,
-  members,
   reset = false,
+  open: initiallyOpen = false,
 }: {
   mode: DoorMode;
   code?: string;
   redirect?: string | null;
-  members: string | null; // "four", spelled out by the server; null if unknown
   reset?: boolean;
+  open?: boolean; // show the code field straight away instead of the quiet link
 }) {
   const [mode, setMode] = useState<DoorMode>(initialMode);
+  const [open, setOpen] = useState(initiallyOpen || !!initialCode);
   const [code, setCode] = useState(initialCode);
   const [invite, setInvite] = useState<Invite | null>(null);
   const [name, setName] = useState("");
@@ -52,7 +61,6 @@ export function Door({
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(0);
   const [seat, setSeat] = useState<number | null>(null);
-  const [nudge, setNudge] = useState<string | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const firstRef = useRef<HTMLInputElement>(null);
   const checked = useRef(false);
@@ -90,22 +98,26 @@ export function Door({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Tiles further down the landing page knock on the door.
+  // "I have an invitation" further down the page brings the visitor back up.
   useEffect(() => {
-    const knock = (e: Event) => {
-      const what = (e as CustomEvent<string>).detail;
-      setNudge(what ? `${what} is for members.` : null);
+    const knock = () => {
+      setMode("code");
+      setOpen(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
-      window.setTimeout(() => (mode === "signin" ? firstRef : codeRef).current?.focus({ preventScroll: true }), 450);
+      window.setTimeout(() => codeRef.current?.focus({ preventScroll: true }), 450);
     };
     window.addEventListener("athion:knock", knock);
     return () => window.removeEventListener("athion:knock", knock);
-  }, [mode]);
+  }, []);
 
   useEffect(() => {
     if (mode === "join" || mode === "signin") firstRef.current?.focus({ preventScroll: true });
     setError("");
   }, [mode]);
+
+  useEffect(() => {
+    if (open && mode === "code" && !initialCode) codeRef.current?.focus({ preventScroll: true });
+  }, [open, mode, initialCode]);
 
   const join = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,66 +158,71 @@ export function Door({
   };
 
   const first = (name.trim().split(/\s+/)[0] || "").slice(0, 40);
-  const gatedName = redirect ? NAMES[redirect.replace(/\/$/, "")] : undefined;
+  const going = redirect ? NAMES[redirect.replace(/\/$/, "")] : undefined;
 
   return (
     <div className="door-panel" data-mode={mode}>
       {mode === "code" && (
         <>
-          <h1 className="door-title">By invitation only.</h1>
-          <p className="door-lede">
-            Athion is a private library of music, film and books, with apps made for it.{members && ` There are ${members} members.`}
-          </p>
-          <form
-            className="door-code"
-            key={shake}
-            data-shake={shake > 0 && !!error}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void check(code);
-            }}
-          >
-            <label className="sr-only" htmlFor="door-code">
-              Invitation code
-            </label>
-            <input
-              id="door-code"
-              ref={codeRef}
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value.replace(/\s/g, ""));
-                setError("");
-              }}
-              placeholder="Invitation code"
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={64}
-              aria-invalid={!!error}
-              aria-describedby="door-status"
-            />
-            <button type="submit" disabled={busy || !code.trim()} aria-label="Open invitation">
-              {busy ? <span className="door-spin" aria-hidden="true" /> : <SendArrow />}
+          <h1 className="door-title">
+            Made with care.
+            <br />
+            <span className="door-dim">Shared with few.</span>
+          </h1>
+          <p className="door-lede">Athion makes private software for music, books, film and conversation. Designed, built and hosted entirely in-house.</p>
+          {open ? (
+            <>
+              <form
+                className="door-code"
+                key={shake}
+                data-shake={shake > 0 && !!error}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void check(code);
+                }}
+              >
+                <label className="sr-only" htmlFor="door-code">
+                  Invitation code
+                </label>
+                <input
+                  id="door-code"
+                  ref={codeRef}
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value.replace(/\s/g, ""));
+                    setError("");
+                  }}
+                  placeholder="Invitation code"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={64}
+                  aria-invalid={!!error}
+                  aria-describedby="door-status"
+                />
+                <button type="submit" disabled={busy || !code.trim()} aria-label="Continue">
+                  {busy ? <span className="door-spin" aria-hidden="true" /> : <SendArrow />}
+                </button>
+              </form>
+              <p id="door-status" className="door-status" role="status" aria-live="polite">
+                {error || " "}
+              </p>
+            </>
+          ) : (
+            <button type="button" className="door-quiet" onClick={() => setOpen(true)}>
+              I have an invitation
+              <Arrow />
             </button>
-          </form>
-          <p id="door-status" className="door-status" role="status" aria-live="polite">
-            {error || nudge || " "}
-          </p>
-          <p className="door-alt">
-            Already a member?{" "}
-            <button type="button" onClick={() => setMode("signin")}>
-              Sign in
-            </button>
-          </p>
+          )}
         </>
       )}
 
       {mode === "join" && invite && (
         <>
-          <p className="door-eyebrow">Invitation accepted</p>
-          <h1 className="door-title door-title-sm">{invite.from ? `${invite.from} invited you.` : "You're invited."}</h1>
-          <p className="door-lede">This invitation is good until {until(invite.expiresAt)}. It works once.</p>
+          <p className="door-eyebrow">Invitation</p>
+          <h1 className="door-title door-title-sm">{invite.from ? `${invite.from} invited you.` : "You've been invited."}</h1>
+          <p className="door-lede">This invitation is yours until {until(invite.expiresAt)} and can be used once.</p>
           <form className="door-form" onSubmit={join}>
             <label>
               <span>Name</span>
@@ -223,9 +240,9 @@ export function Door({
               {error || " "}
             </p>
             <button type="submit" className="door-primary" disabled={busy}>
-              {busy ? "Opening your account…" : "Accept invitation"}
+              {busy ? "Preparing your account…" : "Accept invitation"}
             </button>
-            <p className="door-fine">Your listening, reading and watching stay yours. Nothing you do shows up for anyone else.</p>
+            <p className="door-fine">What you play, read and watch belongs to you. Nothing you do is shown to anyone else.</p>
           </form>
         </>
       )}
@@ -234,7 +251,7 @@ export function Door({
         <>
           {seat && <p className="door-seat">Member No. {String(seat).padStart(3, "0")}</p>}
           <h1 className="door-title">{first ? `Welcome, ${first}.` : "Welcome."}</h1>
-          <p className="door-lede">You&apos;re in. Everything on Athion is open to you now.</p>
+          <p className="door-lede">Everything is ready for you.</p>
           <a className="door-primary door-enter" href="/">
             Enter Athion
           </a>
@@ -243,8 +260,8 @@ export function Door({
 
       {mode === "signin" && (
         <>
-          <h1 className="door-title door-title-sm">{gatedName ? `${gatedName} is for members.` : "Welcome back."}</h1>
-          <p className="door-lede">{reset ? "Password updated. Sign in with your new password." : "Sign in to Athion."}</p>
+          <h1 className="door-title door-title-sm">Welcome back.</h1>
+          <p className="door-lede">{reset ? "Your password has been updated." : going ? `Sign in to continue to ${going}.` : "Sign in to Athion."}</p>
           <form className="door-form" onSubmit={signIn}>
             <label>
               <span>Email</span>
@@ -263,8 +280,8 @@ export function Door({
             <p className="door-alt">
               <a href="/reset-password">Forgot password?</a>
               <span aria-hidden="true"> · </span>
-              <button type="button" onClick={() => setMode("code")}>
-                Have an invitation?
+              <button type="button" onClick={() => { setMode("code"); setOpen(true); }}>
+                I have an invitation
               </button>
             </p>
           </form>

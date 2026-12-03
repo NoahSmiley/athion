@@ -1,7 +1,7 @@
 import { OImg } from "@/components/oai/frame";
 import { ArrowOut } from "@/components/oai/icons";
 import { Field, Plot } from "@/components/plot/plot";
-import type { Action, ProductPage } from "@/lib/pages";
+import type { Action, ProductPage, ScreenCard } from "@/lib/pages";
 import { formatDate, type Project, type Update } from "@/lib/work";
 
 // openai.com/codex, block for block, with Athion's drawings where Codex has its
@@ -27,6 +27,21 @@ function Button({ a, kind, full }: { a: Action; kind: "primary" | "secondary"; f
         </>
       )}
     </a>
+  );
+}
+
+// One region of a screenshot at about its real size, bleeding off the card.
+function Cropped({ c }: { c: ScreenCard }) {
+  const m = c.media!, k = c.crop!, w = m.w * k.scale, h = m.h * k.scale, [ax, ay] = k.at ?? [0.5, 0.5];
+  return (
+    <img
+      src={`${m.src}.webp`}
+      alt={m.alt}
+      loading="lazy"
+      decoding="async"
+      className="product-crop"
+      style={{ width: w, height: h, left: `calc(${ax * 100}% - ${k.focus[0] * w}px)`, top: `calc(${ay * 100}% - ${k.focus[1] * h}px)`, borderRadius: k.round ?? 10 }}
+    />
   );
 }
 
@@ -126,7 +141,7 @@ export function ProductPageView({ page, project, updates }: { page: ProductPage;
             {page.screens.cards.map((c) => (
               <div key={c.title} className="group/cta-card flex flex-col gap-4 rounded-md bg-primary-4 p-2">
                 <div className="product-shot relative w-full overflow-hidden rounded-sm" style={{ aspectRatio: page.screens.cards.length > 2 ? "1.225" : "16 / 9" }}>
-                  {c.media ? <OImg m={c.media} sizes="(min-width: 768px) 33vw, 100vw" /> : c.fig ? <Plot ids={[c.fig]} bare pad={18} fill /> : null}
+                  {c.media && c.crop ? <Cropped c={c} /> : c.media ? <OImg m={c.media} sizes="(min-width: 768px) 33vw, 100vw" /> : c.fig ? <Plot ids={[c.fig]} bare pad={18} fill /> : null}
                 </div>
                 <div className="flex flex-1 flex-col justify-between gap-8 px-3 pb-3">
                   <h3 className="text-h4">{c.title}</h3>

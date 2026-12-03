@@ -200,3 +200,6 @@ html:has(.plot-field) body { overflow-x: clip; }
   .product-feature-fig { aspect-ratio: 16 / 9; }
 }
 @media (max-width: 767px) { .product-hero-fig .plot { aspect-ratio: 4 / 3; } }
+.product-shot { background: radial-gradient(120% 110% at 25% 0%, #1b1b1b 0%, #0a0a0a 55%, #050505 100%); }
+.product-crop { position: absolute; max-width: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 60px rgba(0, 0, 0, 0.55); }
+.product-shot img.product-crop { padding: 0; object-fit: fill !important; }

@@ -8,6 +8,12 @@ import type { Media } from "@/lib/work";
 
 export type Action = { label: string; href: string; external?: boolean };
 
+// A screenshot shown the way openai.com shows product UI in cards: one region at
+// about its real size, bleeding off the card's edges. scale = CSS px per source
+// px; focus = the point of the source (fractions) placed at `at` in the card.
+export type Crop = { scale: number; focus: [number, number]; at?: [number, number]; round?: number };
+export type ScreenCard = { title: string; media?: Media; crop?: Crop; fig?: FigId; action?: Action };
+
 export type ProductPage = {
   slug: string;
   field: FieldKind;
@@ -19,7 +25,7 @@ export type ProductPage = {
   card: FigId; // the product's tile on the home page
   featuresTitle: string;
   features: { id: string; heading: string; body: string; fig: FigId }[];
-  screens: { title: string; sub: string; cards: { title: string; media?: Media; fig?: FigId; action?: Action }[] };
+  screens: { title: string; sub: string; cards: ScreenCard[] };
   close: { title: string; sub: string; actions: Action[] };
 };
 
@@ -69,10 +75,10 @@ export const pages: Record<string, ProductPage> = {
       title: "The same library everywhere",
       sub: "Start a book on the phone, pick it up on the desktop. The device you touched last is the one in charge.",
       cards: [
-        { title: "iPhone", media: img("/work/volumes/iphone-nowplaying", "Volumes playing an album on iPhone", 660, 1434), action: { label: "Ask for TestFlight", href: "/contact" } },
-        { title: "iPad", media: img("/work/volumes/ipad-reader", "The Volumes reader on iPad", 1032, 1376), action: { label: "Ask for TestFlight", href: "/contact" } },
-        { title: "Mac", media: img("/work/volumes/desk-music-home", "Volumes music home on the desktop", 1440, 900), action: { label: "Download for Mac", href: "/download/volumes/mac" } },
-        { title: "Windows", media: img("/work/volumes/desk-readalong", "A book with read-along on the desktop", 1440, 900), action: { label: "Download for Windows", href: "/download/volumes/windows" } },
+        { title: "iPhone", media: img("/work/volumes/iphone-nowplaying", "Volumes playing an album on iPhone", 660, 1434), crop: { scale: 0.46, focus: [0.5, 0], at: [0.5, 0.07], round: 34 }, action: { label: "Ask for TestFlight", href: "/contact" } },
+        { title: "iPad", media: img("/work/volumes/ipad-reader", "The Volumes reader on iPad", 1032, 1376), crop: { scale: 0.95, focus: [0.5, 0.13], at: [0.5, 0.12], round: 14 }, action: { label: "Ask for TestFlight", href: "/contact" } },
+        { title: "Mac", media: img("/work/volumes/desk-music-home", "Volumes music home on the desktop", 1440, 900), crop: { scale: 1, focus: [0.17, 0.29], at: [0.07, 0.2] }, action: { label: "Download for Mac", href: "/download/volumes/mac" } },
+        { title: "Windows", media: img("/work/volumes/desk-readalong", "A book with read-along on the desktop", 1440, 900), crop: { scale: 1.1, focus: [0.05, 0.6], at: [0.06, 0.3] }, action: { label: "Download for Windows", href: "/download/volumes/windows" } },
       ],
     },
     close: {
@@ -121,7 +127,7 @@ export const pages: Record<string, ProductPage> = {
       title: "Where you watch",
       sub: "The same account on the TV and in the browser, and what you were watching waits on both.",
       cards: [
-        { title: "Apple TV", media: img("/work/prime/cover", "The Prime home screen on Apple TV", 1280, 720), action: { label: "Activate a TV", href: "/activate" } },
+        { title: "Apple TV", media: img("/work/prime/cover", "The Prime home screen on Apple TV", 1280, 720), crop: { scale: 0.85, focus: [0.06, 0.28], at: [0.1, 0.18] }, action: { label: "Activate a TV", href: "/activate" } },
         { title: "Web", fig: "webPlayer", action: { label: "Open prime.athion.me", href: "https://prime.athion.me", external: true } },
       ],
     },
@@ -162,10 +168,10 @@ export const pages: Record<string, ProductPage> = {
       title: "Inside Flux",
       sub: "Servers and channels, voice rooms, search across everything, and settings that are yours.",
       cards: [
-        { title: "Channels", media: img("/work/flux/chat", "A Flux server with the general channel open", 1600, 1000) },
-        { title: "Voice rooms", media: img("/work/flux/voice", "A Flux voice room", 1600, 1000) },
-        { title: "Search", media: img("/work/flux/search", "Searching a Flux server", 1600, 1000) },
-        { title: "Settings", media: img("/work/flux/settings", "Flux appearance settings", 1600, 1000) },
+        { title: "Channels", media: img("/work/flux/chat", "A Flux server with the general channel open", 1600, 1000), crop: { scale: 0.62, focus: [0, 0], at: [0.08, 0.1] } },
+        { title: "Voice rooms", media: img("/work/flux/voice", "A Flux voice room", 1600, 1000), crop: { scale: 0.8, focus: [0.53, 0.5], at: [0.5, 0.5] } },
+        { title: "Search", media: img("/work/flux/search", "Searching a Flux server", 1600, 1000), crop: { scale: 0.66, focus: [0.3, 0.02], at: [0.12, 0.1] } },
+        { title: "Settings", media: img("/work/flux/settings", "Flux appearance settings", 1600, 1000), crop: { scale: 0.7, focus: [0.21, 0.03], at: [0.08, 0.1] } },
       ],
     },
     close: {
@@ -217,8 +223,8 @@ export const pages: Record<string, ProductPage> = {
       title: "Watch it run",
       sub: "Whether the public services are up is shown live, and the rack plan keeps every cable on record.",
       cards: [
-        { title: "Status", media: img("/work/homelab/status", "The Athion status page", 1600, 1066), action: { label: "status.athion.me", href: "https://status.athion.me", external: true } },
-        { title: "Rack plan", media: img("/work/homelab/open", "The rack model with the side panels hidden", 1600, 1000), action: { label: "Open the plan", href: "/rack" } },
+        { title: "Status", media: img("/work/homelab/status-live", "The Athion status page", 2400, 1599), crop: { scale: 0.5, focus: [0.06, 0.3], at: [0.08, 0.16] }, action: { label: "status.athion.me", href: "https://status.athion.me", external: true } },
+        { title: "Rack plan", media: img("/work/homelab/rack-lines", "The rack plan's 3D view, drawn in line", 1968, 1560), crop: { scale: 0.55, focus: [0.48, 0.42], at: [0.5, 0.5] }, action: { label: "Open the plan", href: "/rack" } },
       ],
     },
     close: {

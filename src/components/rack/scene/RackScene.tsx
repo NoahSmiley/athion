@@ -14,6 +14,7 @@ import { buildDevices } from "./devices";
 import { makeMaterials } from "./materials";
 import { buildDeskEndpoints } from "./endpoints";
 import { disposeTree } from "./dispose";
+import { inkify } from "./ink";
 
 export type ViewPreset = "equipment" | "overview" | "front" | "rear";
 
@@ -73,10 +74,11 @@ export function RackScene({ mode, selectedId, hoveredId, pathIds, sidePanels, do
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setClearColor(0x0b101a, 0);
+    // Drawn like the site's patent figures: black ground, white edges, no shadows.
+    renderer.setClearColor(0x000000, 1);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = false;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     host.prepend(renderer.domElement);
     const scene = new THREE.Scene();
@@ -253,10 +255,15 @@ export function RackScene({ mode, selectedId, hoveredId, pathIds, sidePanels, do
     cb.current.onLoadState("loading");
     let live = true;
     let settled = false;
-    const dispose = () => { disposeTree(content); Object.values(M).forEach((material) => material.dispose()); };
+    let disposeInk = () => {};
+    // Hidden until every model is in and inked, so the shaded models never flash.
+    content.visible = false;
+    const dispose = () => { disposeTree(content); Object.values(M).forEach((material) => material.dispose()); disposeInk(); };
     Promise.allSettled(pending).then((rs) => {
       settled = true;
       if (!live) { dispose(); return; }
+      disposeInk = inkify(content, []); // before the cables are built, so they keep their colours
+      content.visible = true;
       st.cables = buildCables(cableRoot, SCHEDULE[mode], anchors, overlays);
       highlightCables(st.cables, selectionRef.current.id, selectionRef.current.labels);
       if (live) cb.current.onLoadState(rs.every((r) => r.status === "fulfilled") ? "loaded" : "fallback");

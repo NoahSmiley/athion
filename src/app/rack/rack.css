@@ -271,3 +271,70 @@
 .rack-page .rack-purchase-group { margin-top: 24px; }
 .rack-page .rack-purchase-group h3 { margin-bottom: 12px; }
 .rack-page .rack-purchases { scroll-margin-top: 24px; }
+
+/* 2026-12: the site's look. Black ground, OpenAI Sans, hairlines, white for
+   what is selected; colour is kept only for cable speeds, which it encodes. */
+.rack-page {
+  --bg: #000;
+  --bg2: #060606;
+  --ink: #fff;
+  --ink2: rgba(255, 255, 255, 0.56);
+  --line: rgba(255, 255, 255, 0.1);
+  --accent: #fff;
+  --canvasbg: #000;
+  --sel: rgba(255, 255, 255, 0.06);
+  --display: var(--font-sans, "OpenAI Sans", sans-serif);
+  --mono: var(--font-mono, ui-monospace, Menlo, monospace);
+  font-family: var(--font-sans, "OpenAI Sans", sans-serif);
+  min-height: 0;
+}
+.rack-page h1, .rack-page h2, .rack-page h3 { font-family: var(--font-sans, "OpenAI Sans", sans-serif); text-transform: none; letter-spacing: -0.01em; }
+.rack-page h1 { font-size: clamp(32px, 2rem + 2vw, 64px); font-weight: 500; letter-spacing: -0.03em; line-height: 1.05; }
+.rack-page h2 { font-size: clamp(22px, 1.2rem + 0.8vw, 30px); font-weight: 500; }
+.rack-page h3 { font-size: 17px; font-weight: 500; }
+.rack-wrap { max-width: 1440px; padding: 0 32px; }
+.rack-header { padding: 24px 0 32px; }
+.rack-header p { font-size: 17px; color: var(--ink2); }
+.rack-eyebrow { color: var(--ink2); }
+.rack-live-dot { background: #fff; box-shadow: none; }
+.rack-toggle { background: rgba(255, 255, 255, 0.06); border-color: transparent; border-radius: 40px; }
+.rack-toggle button { border-radius: 40px; color: var(--ink2); font-size: 13px; font-weight: 500; }
+.rack-toggle button.on { background: #fff; color: #000; box-shadow: none; }
+.rack-stage { border-color: var(--line); border-radius: 6px; }
+.rack-view-wrap { background: #000; }
+.rack-view-presets { background: rgba(0, 0, 0, 0.7); border-color: var(--line); border-radius: 40px; }
+.rack-view-presets button { color: var(--ink2); border-radius: 40px; }
+.rack-view-presets button[aria-pressed="true"] { background: #fff; color: #000; }
+.rack-expand { background: rgba(0, 0, 0, 0.7); border-color: var(--line); color: var(--ink2); border-radius: 40px; }
+.rack-scene-caption, .rack-scene-caption b span { color: var(--ink2); }
+.rack-scene-caption b { color: #fff; }
+.rack-display-controls button { background: rgba(0, 0, 0, 0.7); border-color: var(--line); color: var(--ink2); border-radius: 40px; }
+.rack-display-controls i { background: rgba(255, 255, 255, 0.25); }
+.rack-display-controls button[aria-pressed="true"] { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
+.rack-display-controls button[aria-pressed="true"] i { background: #fff; }
+.rack-hint, .rack-hint span:last-child { color: var(--ink2); }
+.rack-sched { background: #030303; }
+.rack-sched-h span { background: rgba(255, 255, 255, 0.08); }
+.rack-rows { scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.rack-row { border-bottom-color: rgba(255, 255, 255, 0.06); }
+.rack-row .ep, .rack-row .id { color: var(--ink2); }
+.rack-row:hover, .rack-row.sel { background: rgba(255, 255, 255, 0.06); }
+.rack-row.sel { box-shadow: inset 2px 0 #fff; }
+.rack-detail { background: #060606; color: var(--ink2); }
+.rack-detail .k { color: #fff; }
+.rack-tip { background: #fff; color: #000; }
+.rack-schedule-filters button { color: var(--ink2); border-radius: 40px; }
+.rack-schedule-filters button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.rack-pc-connections > div { background: #060606; border-radius: 6px; }
+.rack-pc-connections span { color: var(--ink2); }
+.rack-pc-connections p, .rack-schematic-note { color: var(--ink2); }
+.rack-page button:focus-visible, .rack-context summary:focus-visible { outline-color: #fff; }
+.rack-why .ev { color: var(--ink2); }
+.rack-page .rack-ownership { background: #060606; border-radius: 0; }
+.rack-page .rack-flow-trace { border-radius: 40px; background: rgba(255, 255, 255, 0.08); }
+.rack-page .rack-flow-devices button { border-radius: 6px; }
+.rack-page .rack-flow-devices button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.06); border-color: #fff; }
+.rack-portmap .pt { border-radius: 4px; }
+.rack-steps li::before { font-family: var(--mono); font-weight: 400; color: var(--ink2); }
+.rack-row .spd, .rack-portmap .pt b { font-family: var(--font-sans, "OpenAI Sans", sans-serif); font-weight: 500; }
+@media (max-width: 540px) { .rack-wrap { padding: 0 16px; } }

@@ -74,7 +74,9 @@
    in. openai.com's type tokens over the living Volumes key art; quiet, with
    one discreet way in. */
 .door { position: relative; min-height: 100svh; background: #000; color: #fff; }
-html:has(.door) { background: #000; }
+/* The landing is always black, whatever the system theme, so Safari's bars (tinted
+   from the body) are black too. */
+html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
 .door-bar { position: absolute; z-index: 5; inset: 0 0 auto 0; display: flex; align-items: center; justify-content: space-between; height: calc(var(--header-h, 64px) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 24px 0; }
 .door-mark { color: #fff; text-decoration: none; }
 .door-bar-link { color: rgba(255, 255, 255, 0.7); font-size: var(--type-nav-header-size, 13px); font-weight: 500; transition: color 0.25s; }

@@ -1,7 +1,8 @@
 // Pluck with a round top and, optionally, Neuralink's dip: the fall runs past the
 // line into a rounded trough and comes back up to it before the line carries on.
 // No clipping: the left leg's flat end is drawn as geometry so every browser
-// (Safari included) renders it the same. 35 units high, 2.2 stroke.
+// (Safari included) renders it the same. 35 units high; the outer edge stays put as
+// the stroke grows inward. Shipped: steeper rise, sw 3 (site), 5.6 (tab icon), 4.4 (home screen).
 const NEURALINK = '<path fill="#fff" fill-rule="evenodd" d="M30.8777 22.4886H0.705078L22.5011 2.28693C24.3585 0.565492 27.0293 -0.000275522 29.47 0.809903C31.9102 1.62058 33.6439 3.6498 33.994 6.10498L37.476 30.5019C37.5803 31.2306 38.0767 31.8049 38.8036 32.0367C39.5305 32.2696 40.2868 32.0946 40.8255 31.572L50.1712 22.4886H39.4676L39.1096 20.2688H55.7051L42.4717 33.131C41.6499 33.9302 40.5593 34.3566 39.4367 34.3566C38.9823 34.3566 38.5221 34.2862 38.073 34.1429C36.5143 33.6455 35.4074 32.3656 35.1842 30.8031L31.7021 6.40672C31.4673 4.75921 30.3499 3.45166 28.7127 2.90802C27.0759 2.36337 25.3548 2.72899 24.108 3.88365L6.42923 20.2688H30.5522L30.8777 22.4886Z"/>';
 const f2 = (v) => +v.toFixed(2);
 const sub = (p, q) => [p[0] - q[0], p[1] - q[1]], add = (p, q) => [p[0] + q[0], p[1] + q[1]], mul = (p, s) => [p[0] * s, p[1] * s];
@@ -20,7 +21,7 @@ function corners(pts, radii) {
 // o: x0 left foot, ax apex x, tx where the fall meets its lowest point, R top radius, dip depth below the line,
 // back = how far right the return climbs back to the line, rt/rb trough and return radii, rf foot radius, sw stroke.
 function mark(o) {
-  const vb = o.vb ?? 56, LOW = 33.9, TOP = 1.6, sw = o.sw ?? 2.2, R = o.R, dip = o.dip ?? 0, base = LOW - dip, end = vb - 0.6;
+  const vb = o.vb ?? 56, sw = o.sw ?? 2.2, LOW = 35 - sw / 2, TOP = 0.5 + sw / 2, R = o.R, dip = o.dip ?? 0, base = LOW - dip, end = vb - 0.6;
   const cut = base + sw / 2;
   function make(ay) {
     const V = [o.ax, ay], low = [o.tx, LOW];

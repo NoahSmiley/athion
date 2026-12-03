@@ -7,7 +7,7 @@
 .athion-wordmark { font-size: 21px; line-height: 17px; font-weight: 600; letter-spacing: -0.045em; }
 /* The mark in the header: explicit width and height, since Safari does not size an
    inline SVG from its viewBox when one side is auto. */
-.athion-mark { display: block; width: 41px; height: 26px; color: currentColor; }
+.athion-mark { display: block; width: 44px; height: 27.8px; color: currentColor; }
 
 .muted { color: var(--color-primary-60, rgba(255, 255, 255, 0.6)); }
 .wordmark { color: #fff; font-weight: 600; }

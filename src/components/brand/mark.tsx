@@ -17,10 +17,10 @@ export function AthionMark({ className, title }: { className?: string; title?: s
       <path
         d="M1.07,34.86 L4.8,6.47 A5.6,5.6 0 0 1 15.07,4.19 L32.5,31.54 Q34,33.9 36.8,33.9 L55.4,33.9"
         stroke="currentColor"
-        strokeWidth={2.2}
+        strokeWidth={3}
         strokeLinejoin="round"
       />
-      <path d="M0.03,34.37 L-0.05,35 L2.17,35 L2.21,34.65Z" fill="currentColor" />
+      <path d="M-0.42,34.25 L-0.52,35 L2.51,35 L2.56,34.65Z" fill="currentColor" />
     </svg>
   );
 }

@@ -165,7 +165,7 @@ export function Door({
       {mode === "code" && (
         <>
           <h1 className="door-title door-name">Athion</h1>
-          <p className="door-lede">Private software for music, books, film and conversation. Designed, built and hosted entirely in-house.</p>
+          <p className="door-lede">Private software for music, books, film and conversation.</p>
           {open ? (
             <>
               <form

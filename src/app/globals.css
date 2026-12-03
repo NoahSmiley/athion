@@ -76,36 +76,33 @@
 html:has(.door) { background: #111c38; }
 .door-bar { position: absolute; z-index: 5; inset: 0 0 auto 0; display: flex; align-items: center; justify-content: space-between; height: calc(var(--header-h, 64px) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 24px 0; }
 .door-mark { color: #fff; text-decoration: none; }
-.door-bar-link { display: inline-flex; align-items: center; height: 36px; padding: 0 20px; border-radius: 2.5rem; background: rgba(255, 255, 255, 0.08); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); font-size: var(--type-cta-size, 14px); font-weight: 500; line-height: 1; transition: background-color 0.2s; }
-.door-bar-link:hover { background: rgba(255, 255, 255, 0.16); }
+.door-bar-link { color: rgba(255, 255, 255, 0.7); font-size: var(--type-nav-header-size, 13px); font-weight: 500; transition: color 0.25s; }
+.door-bar-link:hover { color: #fff; }
 .door:has(.door-panel:not([data-mode="code"])) .door-bar-link { visibility: hidden; }
 
-.door-hero { position: relative; isolation: isolate; display: grid; place-items: center; min-height: max(660px, 100svh); overflow: hidden; }
+.door-hero { position: relative; isolation: isolate; display: grid; place-items: center; min-height: max(600px, 100svh); overflow: hidden; }
 .door-orbit { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; }
-.door-hero-fade { position: absolute; inset: auto 0 0 0; z-index: -1; height: 30%; background: linear-gradient(to bottom, rgba(0, 0, 0, 0), #000); pointer-events: none; }
-.door-hero-alone .door-hero-fade { display: none; }
-@media (max-aspect-ratio: 17/20) { .door-hero-fade { height: 11%; } }
 .door-hero-inner { display: flex; justify-content: center; width: 100%; padding: calc(112px + env(safe-area-inset-top)) 24px calc(104px + env(safe-area-inset-bottom)); }
 .door-panel { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 680px; text-align: center; animation: door-in 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes door-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
-.door-title { margin: 0; font-size: clamp(2.6rem, 1.5rem + 3.9vw, 5.5rem); line-height: 1.04; letter-spacing: -0.035em; font-weight: 500; text-wrap: balance; text-shadow: 0 2px 40px rgba(8, 14, 34, 0.6); }
+.door-title { margin: 0; font-size: clamp(2.6rem, 1.5rem + 3.9vw, 5.5rem); line-height: 1.04; letter-spacing: -0.035em; font-weight: 500; text-wrap: balance; }
 .door-title-sm { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.75rem); letter-spacing: -0.03em; }
 .door-name { font-size: clamp(2.5rem, 1.9rem + 1.9vw, 3.5rem); line-height: 1; font-weight: 600; letter-spacing: -0.045em; }
 .door:has(.door-panel[data-mode="code"]) .door-mark { visibility: hidden; }
-.door-lede { max-width: 27em; margin: 20px 0 0; color: rgba(255, 255, 255, 0.72); font-size: var(--type-p1-size, 17px); line-height: var(--type-p1-line, 28px); letter-spacing: -0.01em; text-wrap: pretty; }
-.door-eyebrow, .door-seat { margin: 0 0 18px; color: rgba(255, 214, 160, 0.9); font-size: 13px; font-weight: 500; letter-spacing: 0.02em; }
-.door-seat { padding: 7px 14px; border: 1px solid rgba(255, 214, 160, 0.3); border-radius: 2.5rem; font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0.08em; }
+.door-lede { max-width: 27em; margin: 16px 0 0; color: rgba(255, 255, 255, 0.6); font-size: var(--type-p1-size, 17px); line-height: var(--type-p1-line, 28px); letter-spacing: -0.01em; text-wrap: pretty; }
+.door-eyebrow, .door-seat { margin: 0 0 18px; color: rgba(226, 186, 128, 0.95); font-size: 13px; font-weight: 500; letter-spacing: 0.02em; }
+.door-seat { padding: 7px 14px; border: 1px solid rgba(226, 186, 128, 0.32); border-radius: 2.5rem; font-family: var(--font-mono, ui-monospace, monospace); letter-spacing: 0.08em; }
 
-.door-quiet { display: inline-flex; align-items: center; gap: 8px; margin-top: 40px; padding: 8px 0; border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.22); background: none; color: rgba(255, 255, 255, 0.82); font: inherit; font-size: 15px; letter-spacing: -0.005em; cursor: pointer; transition: color 0.25s, border-color 0.25s; }
+.door-quiet { display: inline-flex; align-items: center; gap: 8px; margin-top: 44px; padding: 6px 0; border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.16); background: none; color: rgba(255, 255, 255, 0.6); font: inherit; font-size: 14px; letter-spacing: -0.005em; cursor: pointer; transition: color 0.25s, border-color 0.25s; }
 .door-quiet svg { transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.door-quiet:hover { color: #fff; border-color: rgba(255, 255, 255, 0.6); }
+.door-quiet:hover { color: #fff; border-color: rgba(255, 255, 255, 0.5); }
 .door-quiet:hover svg { transform: translateX(3px); }
 
 .door-code { position: relative; width: 100%; max-width: 440px; margin-top: 40px; animation: door-in 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.door-code input { width: 100%; height: 56px; padding: 0 60px 0 22px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 28px; background: rgba(10, 16, 36, 0.55); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2); color: #fff; font-family: var(--font-mono, ui-monospace, monospace); font-size: 16px; letter-spacing: 0.06em; outline: none; transition: border-color 0.2s, background-color 0.2s, box-shadow 0.3s; }
+.door-code input { width: 100%; height: 56px; padding: 0 60px 0 22px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 28px; background: rgba(255, 255, 255, 0.04); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); color: #fff; font-family: var(--font-mono, ui-monospace, monospace); font-size: 16px; letter-spacing: 0.06em; outline: none; transition: border-color 0.2s, background-color 0.2s, box-shadow 0.3s; }
 .door-code input::placeholder { color: rgba(255, 255, 255, 0.45); font-family: var(--font-sans, "OpenAI Sans", sans-serif); letter-spacing: 0; }
-.door-code input:focus { border-color: rgba(255, 255, 255, 0.38); background: rgba(10, 16, 36, 0.7); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); }
+.door-code input:focus { border-color: rgba(255, 255, 255, 0.38); background: rgba(255, 255, 255, 0.06); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); }
 .door-code input[aria-invalid="true"] { border-color: rgba(255, 140, 120, 0.55); }
 .door-code button { position: absolute; top: 10px; right: 10px; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: #fff; color: #000; cursor: pointer; transition: opacity 0.2s, background-color 0.2s; }
 .door-code button:disabled { background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.44); cursor: default; }
@@ -122,7 +119,7 @@ html:has(.door) { background: #111c38; }
 .door-form { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 400px; margin-top: 32px; text-align: left; }
 .door-form label { display: flex; flex-direction: column; gap: 6px; }
 .door-form label span { color: rgba(255, 255, 255, 0.6); font-size: 13px; font-weight: 500; }
-.door-form input { height: 48px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; background: rgba(10, 16, 36, 0.55); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); color: #fff; font: inherit; font-size: 16px; outline: none; transition: border-color 0.2s; }
+.door-form input { height: 48px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; background: rgba(255, 255, 255, 0.04); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); color: #fff; font: inherit; font-size: 16px; outline: none; transition: border-color 0.2s; }
 .door-form input::placeholder { color: rgba(255, 255, 255, 0.35); }
 .door-form input:focus { border-color: rgba(255, 255, 255, 0.45); }
 .door-form .door-status { margin: 0; text-align: center; }
@@ -133,42 +130,18 @@ html:has(.door) { background: #111c38; }
 .door-enter { margin-top: 36px; }
 .door-fine { margin: 2px 0 0; color: rgba(255, 255, 255, 0.5); font-size: 13px; line-height: 20px; text-align: center; }
 
-.door-section { padding: 72px 0; }
-.door-last { padding: 96px 0 128px; }
-.door-wrap { max-width: 1728px; margin: 0 auto; padding: 0 24px; }
-.door-label { margin: 0 0 28px; color: rgba(255, 255, 255, 0.5); font-size: var(--type-meta-size, 14px); }
 
-.door-rooms { display: grid; grid-template-columns: 1fr; gap: 48px 24px; }
-.door-room { display: flex; flex-direction: column; margin: 0; }
-.door-room-media { display: block; overflow: hidden; aspect-ratio: 1; border-radius: 6px; background: #111; }
-.door-room-media img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 1.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.door-room:hover .door-room-media img { transform: scale(1.025); }
-.door-room figcaption { display: flex; flex-direction: column; }
-.door-room-name { margin-top: 20px; font-size: var(--type-h5-size, 18px); line-height: 1.3; font-weight: 500; letter-spacing: -0.01em; }
-.door-room-line { margin-top: 6px; max-width: 28em; color: rgba(255, 255, 255, 0.72); font-size: 16px; line-height: 24px; text-wrap: pretty; }
-.door-room-stat { margin-top: 12px; color: rgba(255, 255, 255, 0.45); font-size: 13px; line-height: 20px; }
 
-.door-rules { display: grid; grid-template-columns: 1fr; gap: 36px; border-top: 1px solid rgba(255, 255, 255, 0.12); padding-top: 32px; }
-.door-rules h3 { margin: 0 0 10px; font-size: var(--type-h5-size, 18px); line-height: 1.35; font-weight: 500; }
-.door-rules p { margin: 0; max-width: 30em; color: rgba(255, 255, 255, 0.65); font-size: 16px; line-height: 26px; }
-.door-again { display: flex; flex-direction: column; align-items: center; text-align: center; }
-.door-close { margin: 0; color: rgba(255, 255, 255, 0.55); font-size: 15px; }
-.door-again .door-quiet { margin-top: 18px; }
 
-.door-foot { display: flex; flex-wrap: wrap; gap: 8px 24px; max-width: 1728px; margin: 0 auto; padding: 32px 24px 40px; color: rgba(255, 255, 255, 0.5); font-size: 13px; }
+.door-foot { position: absolute; inset: auto 0 0 0; display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0 24px calc(28px + env(safe-area-inset-bottom)); color: rgba(255, 255, 255, 0.4); font-size: 12px; }
 .door-foot span { margin-right: auto; }
-.door-foot a:hover { color: #fff; }
-.door-hero-alone ~ .door-foot { position: absolute; inset: auto 0 0 0; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.door-foot a:hover { color: rgba(255, 255, 255, 0.8); }
+
 
 @media (min-width: 768px) {
-  .door-bar, .door-wrap, .door-foot { padding-left: 32px; padding-right: 32px; }
-  .door-section { padding: 104px 0; }
-  .door-rules { grid-template-columns: repeat(3, 1fr); gap: 32px; }
-}
-@media (min-width: 900px) {
-  .door-rooms { grid-template-columns: repeat(3, 1fr); }
+  .door-bar, .door-foot { padding-left: 32px; padding-right: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .door-panel, .door-code, .door-code[data-shake="true"] { animation: none; }
-  .door-room-media img, .door-quiet svg { transition: none; }
+  .door-quiet svg { transition: none; }
 }

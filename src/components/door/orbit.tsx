@@ -5,15 +5,14 @@ import { useEffect, useRef } from "react";
 // The Volumes key art, alive: the warm comet and the cool one ride a tilted
 // ring around the headline over the same night sky. Their particles are drawn
 // once into an offscreen canvas; each frame only rotates that image inside a
-// squashed frame (so every particle travels the ellipse) and redraws the sun,
-// the flares and a few twinkling stars. "athion:unlock" spins it up.
+// squashed frame (so every particle travels the ellipse) and redraws the sun
+// and a few twinkling stars. "athion:unlock" spins it up.
 
 const WARM = "255,214,160";
 const COOL = "200,220,255";
 const STAR = "220,230,255";
 const TURN = 140; // seconds per revolution
 
-type Flare = { a: number; r: number; len: number; col: string; ph: number };
 type Twinkle = { x: number; y: number; r: number; ph: number; w: number };
 
 function sprite(col: string): HTMLCanvasElement {
@@ -59,7 +58,6 @@ export function Orbit() {
     let sky: HTMLCanvasElement | null = null;
     let ring: HTMLCanvasElement | null = null;
     let ringScale = 1;
-    let flares: Flare[] = [];
     let twinkles: Twinkle[] = [];
 
     const dot = (ctx: CanvasRenderingContext2D, col: string, x: number, y: number, r: number, a: number) => {
@@ -105,7 +103,7 @@ export function Orbit() {
         dot(s, STAR, rnd() * sky.width, rnd() * sky.height, (0.5 + rnd() * 1.1) * dpr, 0.12 + rnd() * 0.32);
       }
       s.globalAlpha = 1;
-      twinkles = Array.from({ length: Math.round(n / 14) }, () => ({
+      twinkles = Array.from({ length: Math.round(n / 30) }, () => ({
         x: rnd() * W,
         y: rnd() * H,
         r: 0.8 + rnd() * 1.4,
@@ -124,7 +122,6 @@ export function Orbit() {
       const u = dpr * ringScale;
       const o = ring.width / 2;
       r.globalCompositeOperation = "lighter";
-      flares = [];
       const comet = (head: number, span: number, n: number, spread: number, col: string) => {
         for (let i = 0; i < n; i++) {
           const t = Math.pow(rnd(), 0.55); // dense at the head
@@ -137,7 +134,6 @@ export function Orbit() {
           const size = (0.45 + Math.pow(rnd(), 4) * 3.2 * (0.6 + t)) * 1.25 * Math.max(k, 0.45);
           const alpha = Math.min(0.95, (0.22 + 0.7 * t) * (0.25 + rnd() * 0.8));
           dot(r, col, o + x * u, o + y * u, size * u, alpha);
-          if (rnd() < 0.0035 * (0.4 + t)) flares.push({ a, r: rr, len: (10 + rnd() * 18) * Math.max(k, 0.5), col, ph: rnd() * 6.28 });
         }
       };
       comet(0, 2.5, Math.round(5600 * Math.max(k, 0.45)), 24, WARM);
@@ -163,23 +159,6 @@ export function Orbit() {
         depth: Math.sin(a),
       };
     };
-
-    function flare(x: number, y: number, len: number, col: string, a: number) {
-      g!.globalAlpha = 1;
-      for (const [dx, dy] of [[1, 0], [0, 1]]) {
-        const gr = g!.createLinearGradient(x - dx * len, y - dy * len, x + dx * len, y + dy * len);
-        gr.addColorStop(0, `rgba(${col},0)`);
-        gr.addColorStop(0.5, `rgba(${col},${a})`);
-        gr.addColorStop(1, `rgba(${col},0)`);
-        g!.strokeStyle = gr;
-        g!.lineWidth = 1.6 * dpr;
-        g!.beginPath();
-        g!.moveTo(x - dx * len, y - dy * len);
-        g!.lineTo(x + dx * len, y + dy * len);
-        g!.stroke();
-      }
-      dot(g!, col, x, y, 3 * dpr, a);
-    }
 
     let phi = -0.55;
     let boost = 0;
@@ -211,7 +190,7 @@ export function Orbit() {
 
       if (ring) {
         g!.save();
-        g!.globalAlpha = Math.min(1, 1 + glow * 0.4);
+        g!.globalAlpha = Math.min(1, 0.6 + glow * 0.4);
         g!.translate(cx * dpr, cy * dpr);
         g!.rotate(tilt);
         g!.scale(1, squash);
@@ -221,24 +200,19 @@ export function Orbit() {
         g!.restore();
       }
 
-      for (const f of flares) {
-        const p = proj(f.a + phi, f.r);
-        const a = 0.22 + 0.2 * Math.sin(t * 1.3 + f.ph);
-        flare(p.x * dpr, p.y * dpr, f.len * dpr, f.col, a);
-      }
-
-      // The cool comet's leading star.
+      // The cool comet's head: a soft point, no glint.
       const star = proj(Math.PI + phi);
-      flare(star.x * dpr, star.y * dpr, 60 * Math.max(k, 0.55) * dpr * (0.9 + 0.1 * Math.sin(t * 2.1)), "230,240,255", 1);
+      g!.globalCompositeOperation = "lighter";
+      dot(g!, "230,240,255", star.x * dpr, star.y * dpr, 4 * Math.max(k, 0.55) * dpr, 0.55);
 
       // The sun: bigger and brighter at the front of the ring.
       const sun = proj(phi);
       const depth = 1 + 0.16 * sun.depth;
-      const hr = 60 * Math.max(k, 0.42) * depth * dpr;
+      const hr = 38 * Math.max(k, 0.42) * depth * dpr;
       const hx = sun.x * dpr, hy = sun.y * dpr;
       let gr = g!.createRadialGradient(hx, hy, 0, hx, hy, hr * 4.5);
-      gr.addColorStop(0, `rgba(255,214,170,${0.55 + glow * 0.3})`);
-      gr.addColorStop(0.4, `rgba(255,170,110,${0.18 + glow * 0.12})`);
+      gr.addColorStop(0, `rgba(255,214,170,${0.28 + glow * 0.3})`);
+      gr.addColorStop(0.4, `rgba(255,170,110,${0.08 + glow * 0.12})`);
       gr.addColorStop(1, "rgba(255,150,90,0)");
       g!.globalAlpha = 1;
       g!.fillStyle = gr;

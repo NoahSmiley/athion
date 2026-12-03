@@ -15,5 +15,5 @@ export const metadata: Metadata = {
 // on arrival and opens straight onto the account form.
 export default async function SignupPage({ searchParams }: { searchParams: Promise<{ code?: string }> }) {
   const { code } = await searchParams;
-  return <Landing mode="code" code={code?.trim() || undefined} full={false} />;
+  return <Landing mode="code" code={code?.trim() || undefined} open />;
 }

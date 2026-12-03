@@ -25,7 +25,7 @@ function Tile({ c, ratio, scale, sizes, priority, mobile }: { c: Card; ratio: st
   if (c.fig)
     return (
       <div className="plot-tile relative w-full overflow-hidden rounded-md" style={{ aspectRatio: ratio, ["--tile-scale" as string]: Number(scale) / 100 }}>
-        <Plot ids={c.fig.ids} loop={c.fig.loop} bare={c.fig.bare} label={!c.fig.bare && !c.fig.loop ? false : undefined} pad={c.fig.bare ? 16 : 28} fill />
+        <Plot ids={c.fig.ids} loop={c.fig.loop} bare={c.fig.bare} label={!c.fig.bare && !c.fig.loop ? false : undefined} pad={c.fig.bare ? 14 : 28} seconds={c.fig.bare ? 2.5 : 4.5} fill />
       </div>
     );
   const m = (mobile ? c.mobileMedia : undefined) ?? c.media!;

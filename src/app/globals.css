@@ -206,3 +206,24 @@ html:has(.plot-field) body { overflow-x: clip; }
 .product-shot { background: radial-gradient(90% 100% at 70% 0%, #2b2b2b 0%, #141414 45%, #070707 100%); }
 .product-panel { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 30px 80px rgba(0, 0, 0, 0.6); }
 .product-shot .product-panel img { position: absolute; max-width: none; padding: 0; object-fit: fill !important; }
+
+/* Update posts (/updates/<slug>), in openai.com's post rhythm. */
+.post { display: flex; flex-direction: column; gap: 56px; padding: 0 24px 40px; }
+.post-head { max-width: 900px; margin: 0 auto; text-align: center; }
+.post-meta { display: flex; justify-content: center; gap: 16px; margin: 0 0 24px; color: rgba(255, 255, 255, 0.6); font-size: 14px; }
+.post-meta a:hover { color: #fff; }
+.post-dek { max-width: 40em; margin: 24px auto 0; color: rgba(255, 255, 255, 0.72); font-size: 17px; line-height: 28px; }
+.post-fig { width: 100%; max-width: 1100px; margin: 0 auto; }
+.post-fig .plot { aspect-ratio: 16 / 9; }
+.post-body { width: 100%; max-width: 680px; margin: 0 auto; }
+.post-body p { margin: 0 0 24px; color: rgba(255, 255, 255, 0.9); font-size: 17px; line-height: 28px; }
+.post-cta { padding-top: 8px; }
+.post-more { width: 100%; max-width: 680px; margin: 40px auto 0; }
+.post-more ul { margin: 20px 0 0; padding: 0; list-style: none; }
+.post-more li { border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.post-more li:last-child { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.post-more a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 16px 0; }
+.post-more-title { color: #fff; font-size: 15px; }
+.post-more a:hover .post-more-title { color: rgba(255, 255, 255, 0.6); }
+.post-more-meta { color: rgba(255, 255, 255, 0.5); font-size: 13px; }
+@media (min-width: 768px) { .post { padding: 0 32px 40px; gap: 72px; } }

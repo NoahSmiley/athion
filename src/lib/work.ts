@@ -1,3 +1,5 @@
+import type { FigId } from "@/components/plot/registry";
+
 // The Athion collection: every project shown on athion.me, and the updates that
 // fill the homepage. Images live in public/work/<slug>/<name>.webp with an
 // 800px sibling (<name>-800.webp). Facts come from each project's own repo.
@@ -43,12 +45,18 @@ export type Project = {
   facts: Fact[];
 };
 
+// An update is a short post at /updates/<slug>: what changed, told to members.
 export type Update = {
+  slug: string;
   date: string;
   title: string;
   tag: string;
   href: string;
   media: Media;
+  fig: FigId; // its drawing, on the home tile and at the top of the post
+  dek: string; // one line under the title
+  body: string[];
+  cta: { label: string; href: string };
 };
 
 const m = (slug: string, name: string, alt: string, w: number, h: number, extra: Partial<Media> = {}): Media => ({
@@ -326,46 +334,100 @@ export const projects: Project[] = [
 
 export const updates: Update[] = [
   {
+    slug: "volumes-proves-quality",
     date: "2026-10-25",
     title: "Volumes now proves the quality of what you hear",
     tag: "Volumes",
-    href: "/volumes#music",
+    href: "/updates/volumes-proves-quality",
     media: phone("iphone-nowplaying", "The Volumes player"),
+    fig: "badge",
+    dek: "Tap the quality badge and Volumes shows its work, from the file on the server to the sound leaving your phone.",
+    body: [
+      "Most apps put a badge on the screen and ask you to trust it. Volumes now checks. Tap the badge under any album and a sheet opens called What you're hearing.",
+      "It starts with the file. The server reads the whole thing and confirms it matches the fingerprint it was made with, then looks at what is actually in the sound: a file that calls itself 24-bit but was made from a CD, or from an MP3, gets flagged instead of praised.",
+      "Then it follows the music to you. Your iPhone checks the samples arriving against the ones on the server, second by second, and says when what you hear is bit-for-bit the original. It shows where the sound goes next, too: to a USB DAC untouched, or over Bluetooth, which always re-encodes, so you know when wired headphones would be the better choice.",
+    ],
+    cta: { label: "More about Volumes", href: "/volumes" },
   },
   {
+    slug: "art-bell-in-volumes",
     date: "2026-10-19",
     title: "1,615 nights of Art Bell, in Volumes",
     tag: "Volumes",
-    href: "/volumes#audiobooks",
+    href: "/updates/art-bell-in-volumes",
     media: m("volumes", "desk-show-archive", "A radio show archive in Volumes", 1440, 900, { pos: "20% 50%" }),
+    fig: "archive",
+    dek: "Late-night radio joins the library: Coast to Coast AM, Dreamland and more, a year at a time.",
+    body: [
+      "Volumes now carries 1,615 nights of Art Bell: 1,307 Coast to Coast AM shows, plus Dreamland, Midnight in the Desert, Somewhere in Time and Dark Matter.",
+      "They live in Books, under Shows, next to your audiobooks. A long-running show opens a year at a time, in the order it aired, so you can find the night you remember or start at the beginning and keep going.",
+      "Each night plays in the book player, so it remembers where you stopped on every device, just like an audiobook.",
+    ],
+    cta: { label: "More about Volumes", href: "/volumes#audiobooks" },
   },
   {
+    slug: "every-account-its-own",
     date: "2026-10-19",
     title: "Every account keeps its own listening",
     tag: "Volumes",
-    href: "/volumes#overview",
+    href: "/updates/every-account-its-own",
     media: m("volumes", "ipad-home", "Volumes on iPad", 1032, 1376, { fit: "device" }),
+    fig: "accounts",
+    dek: "Your history, saved songs, progress and recommendations belong to you, and no other member sees them.",
+    body: [
+      "Volumes is shared by a small group, but what you do in it is yours. Your listening history, saved songs, your place in every book and the recommendations built from them now belong to your account alone.",
+      "Nothing one member plays shows up in another member's Home, top artists or suggestions, and nothing is built from a shared account behind the scenes.",
+      "It works across your own devices as before: sign in with your Athion account on your iPhone, iPad or desktop and everything of yours follows you.",
+    ],
+    cta: { label: "More about Volumes", href: "/volumes" },
   },
   {
+    slug: "read-along",
     date: "2026-10-12",
     title: "Read-along: the narrator turns the page",
     tag: "Volumes",
-    href: "/volumes#read-along",
+    href: "/updates/read-along",
     media: m("volumes", "ipad-reader", "The Volumes book reader", 1032, 1376, { fit: "device" }),
+    fig: "pageTurn",
+    dek: "On iPad, the book and its audiobook play together: the sentence lights up as it is spoken and the page turns itself.",
+    body: [
+      "Volumes on iPad now opens the book itself, set like the printed edition, with real page turns and a two-page spread in landscape.",
+      "Read-along pairs the page with the audiobook's professional narration. The sentence being spoken is highlighted as it is read, the marker glides with the voice and rests in its pauses, and when the narrator reaches the end of the page it turns on its own.",
+      "Nothing gets in the way of the page: the controls appear when you tap and disappear when the page turns. And there is no text-to-speech anywhere in Volumes. It is a real narrator or nothing.",
+    ],
+    cta: { label: "More about Volumes", href: "/volumes#read-along" },
   },
   {
+    slug: "own-hardware",
     date: "2026-09-23",
     title: "Athion now runs entirely on its own hardware",
     tag: "Homelab",
-    href: "/homelab#overview",
+    href: "/updates/own-hardware",
     media: m("homelab", "open", "The Athion rack with its side panels off", 1600, 1000, { pos: "45% 40%" }),
+    fig: "direct",
+    dek: "No hosting company and no middleman: athion.me is answered by Athion's own server.",
+    body: [
+      "Athion moved off a cloud host and onto its own rack in April. As of September 23, the last piece in between is gone too.",
+      "When you open athion.me, sign in, or play something, your request goes straight to Athion's own server, which answers with its own certificates. No proxy, content network or hosting company sits in the middle, so nobody else sees your traffic.",
+      "Whether everything is up is shown live at status.athion.me.",
+    ],
+    cta: { label: "Why Athion hosts everything itself", href: "/homelab" },
   },
   {
+    slug: "volumes-on-desktop",
     date: "2026-09-21",
     title: "Volumes comes to Mac and Windows",
     tag: "Volumes",
-    href: "/volumes#everywhere",
+    href: "/updates/volumes-on-desktop",
     media: m("volumes", "desk-music-home", "Volumes on the desktop", 1440, 900, { pos: "30% 50%" }),
+    fig: "desktops",
+    dek: "The same library, and the same place in every album and book, now on your computer too.",
+    body: [
+      "Volumes now runs on Mac and Windows, with the same library, the same Home and the same player as on your iPhone and iPad.",
+      "Sign in with a short code, the same way a TV signs in to Prime, and everything of yours is there. Your place carries across: start a book on the phone, finish the chapter at your desk.",
+      "The desktop app keeps itself up to date, so new features arrive without you doing anything.",
+    ],
+    cta: { label: "Download Volumes", href: "/volumes" },
   },
 ];
 

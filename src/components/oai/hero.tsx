@@ -10,11 +10,10 @@ const destinations: Dest[] = [
   { label: "Volumes", href: "/volumes", keywords: "music audiobooks books reader read-along iphone ipad desktop windows mac testflight spotify art bell radio lossless" },
   { label: "Prime", href: "/prime", keywords: "tv apple tvos movies shows films jellyfin watch stream" },
   { label: "Flux", href: "/flux", keywords: "chat voice video discord messages encrypted screen share" },
-  { label: "Homelab", href: "/homelab", keywords: "rack server proxmox network unifi hardware self-hosted" },
+  { label: "Homelab", href: "/homelab", keywords: "in house self-hosted privacy data cloud hosting rack server" },
   { label: "Prime on the web", href: "https://prime.athion.me", keywords: "watch browser web" },
   { label: "Activate a TV", href: "/activate", keywords: "code apple tv sign in device" },
   { label: "Service status", href: "https://status.athion.me", keywords: "up down outage uptime status" },
-  { label: "Rack plan", href: "/rack", keywords: "cables ports 3d plan" },
   { label: "Settings", href: "/settings", keywords: "account password profile name email" },
   { label: "Privacy", href: "/privacy", keywords: "data policy delete" },
 ];
@@ -26,7 +25,7 @@ const prompts = [
   "Read along with the narrator",
   "Sign in to Prime on a TV",
   "Check whether everything is up",
-  "See how the rack is wired",
+  "Find out why Athion hosts everything itself",
   "Join a Flux voice room",
 ];
 

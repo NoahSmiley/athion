@@ -7,7 +7,7 @@ type G = { heading: string; links: L[] };
 // groups, then socials, the copyright line and a pill.
 export function Footer({ admin = false, member = true }: { admin?: boolean; member?: boolean }) {
   const all: G[][] = [
-    [{ heading: "Projects", links: [
+    [{ heading: "Athion", links: [
       { label: "Volumes", href: "/volumes" },
       { label: "Prime", href: "/prime" },
       { label: "Flux", href: "/flux" },
@@ -17,7 +17,6 @@ export function Footer({ admin = false, member = true }: { admin?: boolean; memb
       { label: "Prime on the web", href: "https://prime.athion.me", external: true },
       { label: "Status", href: "https://status.athion.me", external: true },
       { label: "Minecraft", href: "https://minecraft.athion.me", external: true },
-      { label: "Rack plan", href: "/rack" },
     ] }],
     [{ heading: "Account", links: [
       { label: "Activate a TV", href: "/activate" },
@@ -25,6 +24,7 @@ export function Footer({ admin = false, member = true }: { admin?: boolean; memb
     ] }, ...(admin ? [{ heading: "Admin", links: [
       { label: "Access codes", href: "/invites" },
       { label: "Accounts", href: "/admin/members" },
+      { label: "Rack plan", href: "/rack" },
     ] }] : [])],
     [{ heading: "Policies", links: [
       { label: "Privacy Policy", href: "/privacy" },

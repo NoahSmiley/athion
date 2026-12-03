@@ -3,10 +3,10 @@ import { Door, type DoorMode } from "@/components/door/door";
 import { Drawing } from "@/components/door/drawing";
 
 // What a visitor who isn't signed in sees: one quiet screen. Drawings of the
-// things Athion makes and the rack it runs on, plotted by a pen; one line (the mark
-// in the corner is the name); and a discreet
-// way in. Nothing is explained or sold; the restraint is the message. /login and
-// /signup render the same screen in another mode.
+// things Athion makes and the rack it runs on, plotted by a pen; one line, kept broad
+// so it outlives any one project (the figures show the specifics, and the mark in the
+// corner is the name); and a discreet way in. Nothing is explained or sold; the
+// restraint is the message. /login and /signup render the same screen in another mode.
 export function Landing({
   mode = "code",
   code,

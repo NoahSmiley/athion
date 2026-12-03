@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     default: "Athion",
     template: "%s | Athion",
   },
-  description: "Private software for music, books, film and conversation.",
+  description: "Private software for everyday life.",
 };
 
 export const viewport: Viewport = {

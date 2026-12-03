@@ -165,7 +165,7 @@ export function Door({
       {mode === "code" && (
         <>
           <h1 className="door-title door-line">
-            <span>Private software</span> for music, books, film and conversation.
+            <span>Private software</span> for everyday life.
           </h1>
           {open ? (
             <>

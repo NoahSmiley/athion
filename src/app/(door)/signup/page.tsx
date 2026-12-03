@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   title: "An invitation to Athion",
   description: "You've been invited to Athion.",
   robots: { index: false },
-  openGraph: { title: "An invitation to Athion", description: "Private software for music, books, film and conversation.", images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "Athion" }] },
+  openGraph: { title: "An invitation to Athion", description: "Private software for everyday life.", images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "Athion" }] },
 };
 
 // Invitation links land here as /signup?code=...; the door checks the code

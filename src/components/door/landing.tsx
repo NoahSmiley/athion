@@ -1,9 +1,21 @@
 import { Door, type DoorMode } from "@/components/door/door";
-import { Orbit } from "@/components/door/orbit";
 
-// What a visitor who isn't signed in sees: one quiet screen. The name, one
-// line, and a discreet way in. Nothing is explained or sold; the restraint is
-// the message. /login and /signup render the same screen in another mode.
+// What a visitor who isn't signed in sees: one quiet screen. A photograph of the
+// machines Athion runs on, the name, one line, and a discreet way in. Nothing is
+// explained or sold; the restraint is the message. /login and /signup render
+// the same screen in another mode.
+// The hardware, lit like a product photograph (rendered by scripts/art/studio).
+// Phones get a portrait frame whose upper part is dark for the text.
+function Frame() {
+  return (
+    <picture className="door-frame">
+      <source media="(max-aspect-ratio: 3/4)" srcSet="/door/rail-tall-860.webp 860w, /door/rail-tall-1290.webp 1290w" sizes="100vw" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/door/rail-1600.webp" srcSet="/door/rail-1600.webp 1600w, /door/rail-2880.webp 2880w" sizes="100vw" alt="" fetchPriority="high" />
+    </picture>
+  );
+}
+
 export function Landing({
   mode = "code",
   code,
@@ -31,7 +43,7 @@ export function Landing({
       </header>
 
       <section className="door-hero">
-        <Orbit />
+        <Frame />
         <div className="door-hero-inner">
           <Door mode={mode} code={code} redirect={redirect ?? null} reset={reset} open={open || !!code} />
         </div>

@@ -3,7 +3,7 @@ import { Landing } from "@/components/door/landing";
 
 
 // Draw under the iPhone status bar and tint it with the sky.
-export const viewport: Viewport = { themeColor: "#111c38", viewportFit: "cover" };
+export const viewport: Viewport = { themeColor: "#000000", viewportFit: "cover" };
 
 export const metadata: Metadata = {
   title: { absolute: "Athion" },

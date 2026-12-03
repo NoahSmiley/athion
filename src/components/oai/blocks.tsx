@@ -2,6 +2,8 @@ import type { Media } from "@/lib/work";
 import { formatDate } from "@/lib/work";
 import { Frame } from "@/components/oai/frame";
 import { Chevron } from "@/components/oai/icons";
+import { Plot } from "@/components/plot/plot";
+import type { FigId } from "@/components/plot/registry";
 
 // openai.com homepage blocks, rebuilt from their markup with Athion content.
 
@@ -12,9 +14,23 @@ export type Card = {
   date?: string; // ISO day
   extra?: string; // e.g. "22 min read"
   more?: string; // "Watch the recording" style link line
-  media: Media;
+  media?: Media;
   mobileMedia?: Media; // 4:5 crop for the featured tile on phones
+  fig?: { ids: FigId[]; loop?: boolean; bare?: boolean }; // a drawing in place of the picture
 };
+
+// A tile holding a patent drawing instead of a picture: the same rounded frame and
+// hover zoom as openai.com's image tiles, with the pen drawing it when it comes into view.
+function Tile({ c, ratio, scale, sizes, priority, mobile }: { c: Card; ratio: string; scale: "101.25" | "102.5" | "104"; sizes: string; priority?: boolean; mobile?: boolean }) {
+  if (c.fig)
+    return (
+      <div className="plot-tile relative w-full overflow-hidden rounded-md" style={{ aspectRatio: ratio, ["--tile-scale" as string]: Number(scale) / 100 }}>
+        <Plot ids={c.fig.ids} loop={c.fig.loop} bare={c.fig.bare} label={!c.fig.bare && !c.fig.loop ? false : undefined} pad={c.fig.bare ? 16 : 28} fill />
+      </div>
+    );
+  const m = (mobile ? c.mobileMedia : undefined) ?? c.media!;
+  return <Frame m={m} ratio={ratio} scale={scale} sizes={sizes} priority={priority} loadingSurface={mobile} />;
+}
 
 const cardLink =
   "transition ease-curve-a duration-250 block w-full pt-4 transition-[opacity,background] duration-medium ease-curve-d after:absolute after:inset-0 after:content-['']";
@@ -93,13 +109,13 @@ export function Featured({ main, side }: { main: Card; side: Card[] }) {
         <div className="mb-6 grid-cols-1 self-start @lg:sticky @lg:top-header-h @lg:col-span-3 @lg:mb-0">
           <div className="block px-6 md:hidden">
             <div className="group relative">
-              <Frame m={main.mobileMedia ?? main.media} ratio="4/5" scale="101.25" sizes="100vw" loadingSurface />
+              <Tile c={main} ratio="4/5" scale="101.25" sizes="100vw" mobile />
               <BigText c={main} />
             </div>
           </div>
           <div className="relative hidden px-6 md:block @md:px-8 @lg:px-0 @lg:pb-(--pb)">
             <div className="group relative">
-              <Frame m={main.media} ratio="16/9" scale="101.25" sizes="(min-width: 1728px) 1296px, (min-width: 1024px) 75vw, 100vw" priority />
+              <Tile c={main} ratio="16/9" scale="101.25" sizes="(min-width: 1728px) 1296px, (min-width: 1024px) 75vw, 100vw" priority />
               <BigText c={main} />
             </div>
           </div>
@@ -108,7 +124,7 @@ export function Featured({ main, side }: { main: Card; side: Card[] }) {
           {side.map((c) => (
             <div key={c.href} className="relative @lg:pb-(--pb)">
               <div className="group relative">
-                <Frame m={c.media} ratio="1/1" scale="102.5" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 100vw" />
+                <Tile c={c} ratio="1/1" scale="102.5" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 100vw" />
                 <SmallText c={c} />
               </div>
             </div>
@@ -129,7 +145,7 @@ export function NewsGrid({ title, href, link, items }: { title: string; href?: s
           <div key={c.href + c.title} className="group relative">
             <div className="group flex w-full items-center overflow-hidden">
               <div className="relative aspect-square flex-[0_0_7.5rem] md:flex-[0_0_11.563rem]">
-                <Frame m={c.media} ratio="1/1" scale="104" sizes="(min-width: 768px) 185px, 120px" />
+                <Tile c={c} ratio="1/1" scale="104" sizes="(min-width: 768px) 185px, 120px" />
               </div>
               <a
                 aria-label={label(c)}
@@ -160,7 +176,7 @@ export function Rail({ title, href, link, items }: { title: string; href?: strin
             {items.map((c) => (
               <div key={c.href + c.title} className="relative mb-8 @md:mb-0 snap-start ps-6 @md:ps-0 min-w-[calc(100%/3)] ps-0 last:me-0">
                 <div className="group relative">
-                  <Frame m={c.media} ratio="1/1" scale="102.5" sizes="(min-width: 1728px) 576px, 33vw" />
+                  <Tile c={c} ratio="1/1" scale="102.5" sizes="(min-width: 1728px) 576px, 33vw" />
                   <SmallText c={c} />
                 </div>
               </div>

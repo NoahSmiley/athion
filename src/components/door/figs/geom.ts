@@ -5,9 +5,11 @@ export type V3 = [number, number, number];
 // o outline, d detail, f fine, m dimension or leader, c centre line (dash-dot).
 export type Kind = "o" | "d" | "f" | "m" | "c";
 export type Line = { pts3: V3[]; kind: Kind; label?: string; at?: V3; off?: V2; ticks?: boolean; small?: boolean };
-// A reference numeral on a curved leader. d is the leader's end offset in screen pixels
-// (default: down and to the right); up is the older shorthand for a short rise.
-export type Callout = { from: V3; n: string; up?: boolean; d?: V2 };
+// A reference numeral on a curved leader. The pen numbers them from the figure's own
+// number in list order (FIG. 3: 30, 32, 34...), so n is only a note for the reader of
+// the code. d is the leader's end offset in screen pixels (default: down and to the
+// right); up is the older shorthand for a short rise.
+export type Callout = { from: V3; n?: string; up?: boolean; d?: V2 };
 export type Fig = { lines: Line[]; proj: (p: V3) => V2; callouts: Callout[] };
 
 export const TAU = Math.PI * 2;

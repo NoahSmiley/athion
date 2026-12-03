@@ -28,7 +28,7 @@ clips a stroked path to its geometry and flattens the round top. Paste the outpu
 paths into `src/components/brand/mark.tsx`. `mark/apple-icon.html` renders
 `src/app/apple-icon.png` at 180x180 with `render.mjs`.
 
-## The landing's drawings
+## The drawings (landing and site)
 
 `src/components/door/plotter.ts` is the pen; the figures are in
 `src/components/door/figs/` (`products.ts`: the phone, the book, Prime's box and
@@ -37,3 +37,12 @@ polylines with a kind (outline, detail, fine, dimension, centre line) and
 reference numerals numbered by figure (FIG. 1 uses 10s, FIG. 2 20s...). To look
 at one figure still, bundle a page that calls
 `startPlotter(canvas, pen, { still: true, only: i, fill: true })` with esbuild.
+
+The member site uses the same pen. `src/components/plot/registry.ts` names every
+figure, and each name belongs to one place: the home page tiles, each news story,
+each product page's hero, features and cards. Nothing is shown twice, so a new
+placement gets a new figure. `<Plot ids={[...]} />` draws a figure when it scrolls
+into view (`bare` for small tiles, `loop` to cycle like the landing), and
+`<Field kind=... />` runs one of the moving line studies (harmonograph, guilloche,
+contours, ink) behind a product hero and its closing band. Product pages are laid
+out like openai.com/codex from `src/lib/pages.ts`.

@@ -1,11 +1,15 @@
 import { Hero } from "@/components/oai/hero";
 import { Cta, Featured, NewsGrid, Rail, type Card } from "@/components/oai/blocks";
 import { getProject, projects, updates } from "@/lib/work";
-import { art } from "@/lib/art";
+import { pages } from "@/lib/pages";
+import type { FigId } from "@/components/plot/registry";
 import { getCurrentUser } from "@/lib/auth/roles";
 
 // openai.com's homepage, block for block: hero, pinned featured tile with
-// side stories, "Recent news" rows, a three-up rail, then the CTA box.
+// side stories, "Recent news" rows, a three-up rail, then the CTA box. Every
+// picture is a patent drawing, plotted by a pen as it comes into view.
+// One drawing per story, in the order of updates in lib/work.ts.
+const NEWS: FigId[] = ["badge", "archive", "accounts", "pageTurn", "direct", "desktops"];
 export default async function HomePage() {
   const me = await getCurrentUser();
   const admin = me?.role === "founder" || me?.role === "admin";
@@ -16,8 +20,7 @@ export default async function HomePage() {
     tag: volumes.kind,
     date: volumes.updated,
     extra: "Invite only",
-    media: art.volumesFeature,
-    mobileMedia: art.volumesFeatureTall,
+    fig: { ids: [pages.volumes.card] },
   };
   const side: Card[] = projects
     .filter((p) => p.slug !== "volumes")
@@ -27,13 +30,13 @@ export default async function HomePage() {
       tag: p.kind,
       date: p.updated,
       more: i === 0 ? "See how it works" : undefined,
-      media: art.cards[p.slug],
+      fig: { ids: [pages[p.slug].card] },
     }));
-  const news: Card[] = updates.map((u, i) => ({ href: u.href, title: u.title, tag: u.tag, date: u.date, media: art.news[i] }));
+  const news: Card[] = updates.map((u, i) => ({ href: u.href, title: u.title, tag: u.tag, date: u.date, fig: { ids: [NEWS[i % NEWS.length]], bare: true } }));
   const inside: Card[] = [
-    { href: "/volumes#music", title: "Lossless music that shows you what you are hearing", tag: "Music", media: art.inside[0] },
-    { href: "/volumes#audiobooks", title: "Audiobooks, and 1,615 nights of late-night radio", tag: "Audiobooks", media: art.inside[1] },
-    { href: "/volumes#read-along", title: "Books that turn their own pages while the narrator reads", tag: "Books", media: art.inside[2] },
+    { href: "/volumes#music", title: "Bit-perfect playback on the desktop", tag: "Desktop", fig: { ids: ["dac"] } },
+    { href: "/volumes#music", title: "Your Spotify playlists next to the library", tag: "Music", fig: { ids: ["spotify"] } },
+    { href: "/volumes#audiobooks", title: "Audiobooks, books and radio on one shelf", tag: "Books", fig: { ids: ["shelf"] } },
   ];
 
   return (

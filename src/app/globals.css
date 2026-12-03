@@ -54,17 +54,30 @@
 .legacy-page:has(.admin-page) { max-width: 1040px; }
 
 /* /status keeps its own compact layout */
-.status-page { max-width: 700px; margin: 0 auto; padding: 56px 24px 80px; font-size: 13px; line-height: 1.6; letter-spacing: 0; }
-.status-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 48px; }
-.status-summary { padding: 12px 14px; color: #fff; font-weight: 500; }
-.status-up { background: #397a2a; }
-.status-down { background: #9a3434; }
-.status-list { margin-top: 22px; border: 1px solid rgba(255, 255, 255, 0.14); background: #0b0b0b; }
-.status-row { display: flex; justify-content: space-between; gap: 24px; padding: 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
-.status-row:last-child { border-bottom: 0; }
-.status-text-up { color: #66b54c; }
-.status-text-down { color: #d55; }
-.status-note { margin-top: 18px; text-align: center; color: #555; font-size: 11px; }
+/* status.athion.me: the landing's black page, with the live figure. */
+html:has(.st), html:has(.st) body { background: #000; color-scheme: dark; }
+.st { min-height: 100svh; display: flex; flex-direction: column; background: #000; color: #fff; }
+.st-bar { display: flex; align-items: center; justify-content: space-between; height: calc(var(--header-h, 64px) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 24px 0; }
+.st-mark { color: #fff; }
+.st-live { color: rgba(255, 255, 255, 0.5); font-size: 13px; }
+.st-main { flex: 1; display: grid; grid-template-columns: 1fr; gap: 40px; align-items: center; width: 100%; max-width: 1440px; margin: 0 auto; padding: 48px 24px 64px; }
+.st-line { max-width: 12em; margin: 0; font-size: clamp(1.9rem, 1.3rem + 1.75vw, 2.85rem); font-weight: 500; line-height: 1.12; letter-spacing: -0.028em; color: rgba(255, 255, 255, 0.5); text-wrap: balance; }
+.st-line span { display: block; color: #fff; }
+.st-rows { margin: 40px 0 0; padding: 0; list-style: none; max-width: 440px; }
+.st-row { display: grid; grid-template-columns: 36px 1fr auto; align-items: baseline; gap: 12px; padding: 16px 0; border-top: 1px solid rgba(255, 255, 255, 0.12); font-size: 15px; }
+.st-row:last-child { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.st-n { color: rgba(255, 255, 255, 0.5); font: 12px var(--font-mono, ui-monospace, monospace); }
+.st-state { display: inline-flex; gap: 12px; align-items: baseline; color: #fff; }
+.st-state-down { color: rgba(255, 170, 150, 0.95); }
+.st-dim { color: rgba(255, 255, 255, 0.45); }
+.st-ms { font: 12px var(--font-mono, ui-monospace, monospace); }
+.st-fig { width: 100%; aspect-ratio: 4 / 3; }
+.st-foot { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0 24px calc(28px + env(safe-area-inset-bottom)); color: rgba(255, 255, 255, 0.4); font-size: 12px; }
+.st-foot a:hover { color: rgba(255, 255, 255, 0.8); }
+@media (min-width: 900px) {
+  .st-bar, .st-foot { padding-left: 32px; padding-right: 32px; }
+  .st-main { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 64px; padding: 32px 32px 80px; }
+}
 
 @media (max-width: 767px) {
   .hide-mobile { display: none; }
@@ -159,3 +172,31 @@ html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
   .door-panel, .door-code, .door-code[data-shake="true"]{ animation: none; }
   .door-quiet svg { transition: none; }
 }
+
+/* Patent drawings across the site (components/plot). The canvases fill their box. */
+.plot { position: relative; width: 100%; cursor: pointer; }
+.plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.plot-tile { background: #070707; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.plot-tile .plot { cursor: inherit; transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.group:hover .plot-tile .plot { transform: scale(var(--tile-scale, 1.02)); }
+.product-sheet { border-radius: var(--radius-md, 6px); background: #060606; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.product-shot { background: #060606; }
+.product-shot img { object-fit: contain !important; padding: 14px; }
+/* The moving fields: behind the hero (fading down into the page) and behind the
+   closing band (rising out of it), full-bleed like Codex's flower video. */
+.plot-field { position: absolute; z-index: -1; pointer-events: none; }
+.plot-field canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.product-field { left: calc(50% - 50vw); width: 100vw; top: calc(-1 * var(--page-top-space, 64px) - 40px); height: 1200px; -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 420px, transparent 1100px); mask-image: linear-gradient(to bottom, #000 0, #000 420px, transparent 1100px); }
+.product-field-close { left: calc(50% - 50vw); width: 100vw; top: 0; bottom: 0; -webkit-mask-image: linear-gradient(to top, #000 0%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, transparent 100%); }
+html:has(.plot-field) body { overflow-x: clip; }
+.product-runs-figure { margin-top: 64px; }
+.product-runs { column-gap: 48px; }
+.product-hero-fig { max-width: 1100px; margin-top: 64px; }
+.product-hero-fig .plot { aspect-ratio: 5 / 3; }
+.product-feature-fig { aspect-ratio: 1; }
+@media (min-width: 768px) {
+  .product-runs-figure, .product-hero-fig { margin-top: 80px; }
+  .product-runs { column-gap: 80px; }
+  .product-feature-fig { aspect-ratio: 16 / 9; }
+}
+@media (max-width: 767px) { .product-hero-fig .plot { aspect-ratio: 4 / 3; } }

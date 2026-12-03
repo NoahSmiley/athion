@@ -18,13 +18,18 @@ type Seg = {
 export const FIGS: (() => Fig)[] = [figPhone, figBook, figTV, figVoice, figStack, figDetail, figAP];
 const STYLE: Record<Kind, [number, number]> = { o: [0.85, 1], d: [0.55, 0.75], f: [0.4, 0.6], m: [0.38, 0.6], c: [0.3, 0.6] };
 const white = (a: number) => `rgba(255,255,255,${a})`;
+// Seconds: the pen's run, the finished figure's hold, the fade, and the quicker fade when asked for the next one.
+const PLOT = 6.5, HOLD = 4.5, FADE = 0.9, SKIP = 0.28;
+
+export type Plotter = { stop: () => void; next: () => void; hit: (x: number, y: number) => boolean };
 
 // only: loop one figure. fill: use the whole canvas instead of the landing's layout.
-export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts: { still?: boolean; only?: number; fill?: boolean } = {}): () => void {
+export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts: { still?: boolean; only?: number; fill?: boolean } = {}): Plotter {
   const ctx = cv.getContext("2d")!, pen = fx.getContext("2d")!;
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "ui-monospace, Menlo, monospace";
   let W = 0, H = 0, fi = opts.only ?? 0, prog = 0, phase: "plot" | "hold" | "fade" = "plot", clock = 0, raf = 0, last = 0;
-  let plan: { segs: Seg[]; total: number; speed: number; fig: string; figAt: V2 } = { segs: [], total: 1, speed: 1, fig: "", figAt: [0, 0] };
+  let fade = FADE;
+  let plan: { segs: Seg[]; total: number; speed: number; fig: string; figAt: V2; box: number[] } = { segs: [], total: 1, speed: 1, fig: "", figAt: [0, 0], box: [0, 0, 0, 0] };
 
   function size() {
     const host = cv.parentElement!;
@@ -68,7 +73,8 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
       segs.push({ pts, cum, len, start: total, kind: "m", label: c.n, lp, ref: true, align: dx < 0 ? "right" : "left" });
       total += len + 6;
     }
-    plan = { segs, total, speed: total / 13, fig, figAt: b.portrait ? [b.x + pad, b.y + b.h + 4] : [b.x + pad, b.y + b.h - 8] };
+    const box = [ox + x0 * s - 28, oy + y0 * s - 28, ox + x1 * s + 56, oy + y1 * s + 28];
+    plan = { segs, total, speed: total / PLOT, fig, box, figAt: b.portrait ? [b.x + pad, b.y + b.h + 4] : [b.x + pad, b.y + b.h - 8] };
   }
   function partial(seg: Seg, upto: number): V2 {
     ctx.beginPath(); ctx.moveTo(seg.pts[0][0], seg.pts[0][1]);
@@ -114,11 +120,12 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
       pen.fillStyle = g; pen.beginPath(); pen.arc(tip[0], tip[1], 7, 0, TAU); pen.fill();
     }
   }
+  function advance() { fi = opts.only ?? (fi + 1) % FIGS.length; build(); }
   function tick(now: number) {
     const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; clock += dt;
     if (phase === "plot") { prog = Math.min(plan.total, prog + plan.speed * dt); render(1); if (prog >= plan.total) { phase = "hold"; clock = 0; } }
-    else if (phase === "hold") { prog = Math.min(plan.total * 1.04, prog + plan.speed * dt); render(1); if (clock > 6) { phase = "fade"; clock = 0; } }
-    else { const a = Math.max(0, 1 - clock / 1.2); render(a); if (a <= 0) { fi = opts.only ?? (fi + 1) % FIGS.length; build(); prog = 0; phase = "plot"; } }
+    else if (phase === "hold") { prog = Math.min(plan.total * 1.04, prog + plan.speed * dt); render(1); if (clock > HOLD) { phase = "fade"; clock = 0; fade = FADE; } }
+    else { const a = Math.max(0, 1 - clock / fade); render(a); if (a <= 0) { advance(); prog = 0; phase = "plot"; } }
     raf = requestAnimationFrame(tick);
   }
   size(); build();
@@ -127,5 +134,15 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
   // Keep the drawing's progress across a resize; the geometry is rebuilt to fit.
   const ro = new ResizeObserver(() => { const frac = prog / plan.total; size(); build(); prog = frac * plan.total; render(phase === "fade" ? 0 : 1); });
   ro.observe(cv.parentElement!);
-  return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  return {
+    stop: () => { cancelAnimationFrame(raf); ro.disconnect(); },
+    // The next figure: a quick fade from wherever the pen is (or a straight swap when still).
+    next: () => {
+      if (opts.still) { advance(); prog = plan.total * 1.04; render(1); return; }
+      if (phase !== "fade") { phase = "fade"; clock = 0; }
+      else clock = (clock / fade) * SKIP;
+      fade = SKIP;
+    },
+    hit: (x, y) => { const [a, b, c, d] = plan.box; return x >= a && x <= c && y >= b && y <= d; },
+  };
 }

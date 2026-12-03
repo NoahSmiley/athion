@@ -164,8 +164,9 @@ export function Door({
     <div className="door-panel" data-mode={mode}>
       {mode === "code" && (
         <>
-          <h1 className="door-title door-name">Athion</h1>
-          <p className="door-lede">Private software for music, books, film and conversation.</p>
+          <h1 className="door-title door-line">
+            <span>Private software</span> for music, books, film and conversation.
+          </h1>
           {open ? (
             <>
               <form

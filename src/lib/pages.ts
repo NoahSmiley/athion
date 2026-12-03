@@ -11,7 +11,10 @@ export type Action = { label: string; href: string; external?: boolean };
 // A screenshot shown the way openai.com shows product UI in cards: one region at
 // about its real size, bleeding off the card's edges. scale = CSS px per source
 // px; focus = the point of the source (fractions) placed at `at` in the card.
-export type Crop = { scale: number; focus: [number, number]; at?: [number, number]; round?: number };
+// panel: show only this part of the source [x0, y0, x1, y1] (fractions) as a
+// floating panel, centred on `at`, like the menus Codex floats on its cards.
+// bleed: the panel starts at `at` and runs off the card's right edge.
+export type Crop = { scale: number; focus: [number, number]; at?: [number, number]; round?: number; panel?: [number, number, number, number]; bleed?: boolean };
 export type ScreenCard = { title: string; media?: Media; crop?: Crop; fig?: FigId; action?: Action };
 
 export type ProductPage = {
@@ -76,9 +79,9 @@ export const pages: Record<string, ProductPage> = {
       sub: "Start a book on the phone, pick it up on the desktop. The device you touched last is the one in charge.",
       cards: [
         { title: "iPhone", media: img("/work/volumes/iphone-nowplaying", "Volumes playing an album on iPhone", 660, 1434), crop: { scale: 0.46, focus: [0.5, 0], at: [0.5, 0.07], round: 34 }, action: { label: "Ask for TestFlight", href: "/contact" } },
-        { title: "iPad", media: img("/work/volumes/ipad-reader", "The Volumes reader on iPad", 1032, 1376), crop: { scale: 0.95, focus: [0.5, 0.13], at: [0.5, 0.12], round: 14 }, action: { label: "Ask for TestFlight", href: "/contact" } },
-        { title: "Mac", media: img("/work/volumes/desk-music-home", "Volumes music home on the desktop", 1440, 900), crop: { scale: 1, focus: [0.17, 0.29], at: [0.07, 0.2] }, action: { label: "Download for Mac", href: "/download/volumes/mac" } },
-        { title: "Windows", media: img("/work/volumes/desk-readalong", "A book with read-along on the desktop", 1440, 900), crop: { scale: 1.1, focus: [0.05, 0.6], at: [0.06, 0.3] }, action: { label: "Download for Windows", href: "/download/volumes/windows" } },
+        { title: "iPad", media: img("/work/volumes/ipad-home", "Volumes on iPad", 1032, 1376), crop: { scale: 0.55, focus: [0, 0], panel: [0, 0, 0.75, 0.33], at: [0.08, 0.52], bleed: true, round: 14 }, action: { label: "Ask for TestFlight", href: "/contact" } },
+        { title: "Mac", media: img("/work/volumes/desk-music-home", "Volumes music home on the desktop", 1440, 900), crop: { scale: 0.7, focus: [0, 0], panel: [0.1, 0.055, 0.62, 0.44], at: [0.08, 0.52], bleed: true, round: 12 }, action: { label: "Download for Mac", href: "/download/volumes/mac" } },
+        { title: "Windows", media: img("/work/volumes/desk-readalong", "A book with read-along on the desktop", 1440, 900), crop: { scale: 0.85, focus: [0, 0], panel: [0.045, 0.64, 0.47, 0.8], at: [0.08, 0.52], bleed: true, round: 10 }, action: { label: "Download for Windows", href: "/download/volumes/windows" } },
       ],
     },
     close: {
@@ -169,9 +172,9 @@ export const pages: Record<string, ProductPage> = {
       sub: "Servers and channels, voice rooms, search across everything, and settings that are yours.",
       cards: [
         { title: "Channels", media: img("/work/flux/chat", "A Flux server with the general channel open", 1600, 1000), crop: { scale: 0.62, focus: [0, 0], at: [0.08, 0.1] } },
-        { title: "Voice rooms", media: img("/work/flux/voice", "A Flux voice room", 1600, 1000), crop: { scale: 0.8, focus: [0.53, 0.5], at: [0.5, 0.5] } },
-        { title: "Search", media: img("/work/flux/search", "Searching a Flux server", 1600, 1000), crop: { scale: 0.66, focus: [0.3, 0.02], at: [0.12, 0.1] } },
-        { title: "Settings", media: img("/work/flux/settings", "Flux appearance settings", 1600, 1000), crop: { scale: 0.7, focus: [0.21, 0.03], at: [0.08, 0.1] } },
+        { title: "Voice rooms", media: img("/work/flux/voice", "A Flux voice room", 1600, 1000), crop: { scale: 0.62, focus: [0, 0], panel: [0.385, 0.41, 0.8, 0.6], at: [0.08, 0.5], bleed: true, round: 14 } },
+        { title: "Search", media: img("/work/flux/search", "Searching a Flux server", 1600, 1000), crop: { scale: 0.6, focus: [0, 0], panel: [0.19, 0.02, 0.62, 0.37], at: [0.08, 0.52], bleed: true, round: 12 } },
+        { title: "Settings", media: img("/work/flux/settings", "Flux appearance settings", 1600, 1000), crop: { scale: 0.75, focus: [0, 0], panel: [0.155, 0.035, 0.52, 0.29], at: [0.08, 0.5], bleed: true, round: 12 } },
       ],
     },
     close: {

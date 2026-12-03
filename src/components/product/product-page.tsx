@@ -33,6 +33,15 @@ function Button({ a, kind, full }: { a: Action; kind: "primary" | "secondary"; f
 // One region of a screenshot at about its real size, bleeding off the card.
 function Cropped({ c }: { c: ScreenCard }) {
   const m = c.media!, k = c.crop!, w = m.w * k.scale, h = m.h * k.scale, [ax, ay] = k.at ?? [0.5, 0.5];
+  if (k.panel) {
+    // Only one part of the screen, floating on the card like a menu.
+    const [x0, y0, x1, y1] = k.panel, pw = (x1 - x0) * w, ph = (y1 - y0) * h;
+    return (
+      <div className="product-panel" style={{ width: pw, height: ph, left: k.bleed ? `${ax * 100}%` : `calc(${ax * 100}% - ${pw / 2}px)`, top: `calc(${ay * 100}% - ${ph / 2}px)`, borderRadius: k.round ?? 12 }}>
+        <img src={`${m.src}.webp`} alt={m.alt} loading="lazy" decoding="async" style={{ width: w, height: h, left: -x0 * w, top: -y0 * h }} />
+      </div>
+    );
+  }
   return (
     <img
       src={`${m.src}.webp`}

@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowOut, Sprite } from "@/components/oai/icons";
+import { AthionMark } from "@/components/brand/mark";
 
 export type HeaderUser = { id: string; username?: string | null; displayName?: string | null; role?: string | null } | null;
 
@@ -88,9 +89,7 @@ export function Header({ user }: { user: HeaderUser }) {
               href="/"
             >
               <span className="relative inline-flex items-center after:pointer-events-none after:absolute after:-inset-x-1 after:-inset-y-0.5 after:border after:border-transparent after:content-[''] group-focus-visible/header-brand:after:border-primary-44">
-                <span aria-hidden="true" className="inline-flex items-center athion-wordmark">
-                  Athion
-                </span>
+                <AthionMark className="athion-mark" />
               </span>
             </a>
             <div className="-me-3 flex h-full min-w-0 flex-1 items-center nav-desktop:me-0">

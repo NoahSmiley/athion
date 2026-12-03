@@ -58,7 +58,7 @@ export function figStatus(services: { glyph: ServiceGlyph; up: boolean }[]): Fig
       add([[x - 6, y - 6], [x + w + 6, y + h + 6]], "o");
       add([[x + w + 6, y - 6], [x - 6, y + h + 6]], "o");
     }
-    callouts.push({ from: [x + 12, y, 0], d: [-8, -22] });
+    callouts.push({ from: [x + 12, y, 0], d: [-8, -13] });
   });
   callouts.push({ from: [SX + 40, SY + SH, 0], d: [-14, 30] });
   return { lines, proj: ([x, y]) => [x, y], callouts };

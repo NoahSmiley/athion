@@ -3,16 +3,21 @@ import { jwtVerify } from "jose";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 
-// Public pages and APIs. Unknown page routes are allowed through so Next can
-// return a real 404; only the explicitly private control-plane pages are gated.
+// athion.me is invite only. Visitors who aren't signed in get the door: "/"
+// shows the landing page, and every other page sends them to sign in and back.
+// Only these pages are open: the door itself, the policies, the status page,
+// and the two sign-in handoffs (TV activation, app sign-in) that check the
+// session themselves.
 const PUBLIC_PATHS = new Set<string>([
   "/",
+  "/welcome",
   "/login",
   "/signup",
   "/privacy",
   "/terms",
   "/reset-password",
   "/status",
+  "/activate",
 ]);
 
 const PUBLIC_PREFIXES = [
@@ -24,9 +29,8 @@ const PUBLIC_PREFIXES = [
   "/fonts/",
   "/favicon",
   "/robots",
+  "/auth/",
 ];
-
-const PRIVATE_PREFIXES = ["/settings", "/invites", "/admin", "/rack"];
 const REDIRECT_HOSTS = new Set(["prime.athion.me", "labs.athion.me"]);
 
 function isPublic(pathname: string): boolean {
@@ -55,10 +59,17 @@ export async function proxy(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!isAuthenticated && PRIVATE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+  if (!isAuthenticated && pathname === "/") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/welcome";
+    return NextResponse.rewrite(url);
+  }
+
+  if (!isAuthenticated && !pathname.startsWith("/api/") && !isPublic(pathname)) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("redirect", pathname);
+    url.search = "";
+    url.searchParams.set("redirect", pathname + request.nextUrl.search);
     return NextResponse.redirect(url);
   }
 

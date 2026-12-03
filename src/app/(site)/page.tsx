@@ -2,10 +2,13 @@ import { Hero } from "@/components/oai/hero";
 import { Cta, Featured, NewsGrid, Rail, type Card } from "@/components/oai/blocks";
 import { getProject, projects, updates } from "@/lib/work";
 import { art } from "@/lib/art";
+import { getCurrentUser } from "@/lib/auth/roles";
 
 // openai.com's homepage, block for block: hero, pinned featured tile with
 // side stories, "Recent news" rows, a three-up rail, then the CTA box.
-export default function HomePage() {
+export default async function HomePage() {
+  const me = await getCurrentUser();
+  const admin = me?.role === "founder" || me?.role === "admin";
   const volumes = getProject("volumes")!;
   const main: Card = {
     href: "/volumes",
@@ -39,7 +42,7 @@ export default function HomePage() {
       <Featured main={main} side={side} />
       <NewsGrid title="Latest" items={news} />
       <Rail title="Inside Volumes" href="/volumes" link="View all" items={inside} />
-      <Cta title="Have an access code?" action="Create account" href="/signup" />
+      {admin && <Cta title="Know someone who should be here?" action="Issue an invitation" href="/invites" />}
     </article>
   );
 }

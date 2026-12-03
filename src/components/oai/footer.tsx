@@ -5,8 +5,8 @@ type G = { heading: string; links: L[] };
 
 // openai.com's footer, verbatim structure: five columns of headed link
 // groups, then socials, the copyright line and a pill.
-export function Footer({ admin = false }: { admin?: boolean }) {
-  const columns: G[][] = [
+export function Footer({ admin = false, member = true }: { admin?: boolean; member?: boolean }) {
+  const all: G[][] = [
     [{ heading: "Projects", links: [
       { label: "Volumes", href: "/volumes" },
       { label: "Prime", href: "/prime" },
@@ -20,8 +20,6 @@ export function Footer({ admin = false }: { admin?: boolean }) {
       { label: "Rack plan", href: "/rack" },
     ] }],
     [{ heading: "Account", links: [
-      { label: "Log in", href: "/login" },
-      { label: "Create account", href: "/signup" },
       { label: "Activate a TV", href: "/activate" },
       { label: "Settings", href: "/settings" },
     ] }, ...(admin ? [{ heading: "Admin", links: [
@@ -37,6 +35,11 @@ export function Footer({ admin = false }: { admin?: boolean }) {
       { label: "GitHub", href: "https://github.com/NoahSmiley", external: true },
     ] }],
   ];
+
+  // Visitors only see what they can open: sign-in, the policies, contact.
+  const columns: G[][] = member
+    ? all
+    : [[{ heading: "Account", links: [{ label: "Sign in", href: "/login" }, { label: "Activate a TV", href: "/activate" }] }], all[3], all[4]];
 
   return (
     <footer className="@container relative z-1 mt-30 mb-8">

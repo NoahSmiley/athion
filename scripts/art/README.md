@@ -13,3 +13,6 @@ Then `cwebp -q 85 out.png -o ../../public/work/art/volumes-feature.webp` plus an
 
 Sizes: `volumes-feature` 2400x1350, `volumes-feature-tall` 1600x2000, cards and
 `inside-*` / `dev-*` 1600x1600, `news-*` 800x800.
+
+`og.html` renders the link preview, 1200x630, saved as PNG to
+`src/app/opengraph-image.png` (Next serves it as og:image on every page).

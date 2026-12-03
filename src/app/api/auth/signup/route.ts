@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq, isNull, gt } from "drizzle-orm";
+import { and, count, eq, isNull, gt, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users, inviteCodes } from "@/lib/db/schema";
 import { hashPassword } from "@/lib/auth/password";
@@ -64,6 +64,9 @@ export async function POST(request: Request) {
       .set({ usedBy: user.id, usedAt: new Date() })
       .where(eq(inviteCodes.id, code.id));
 
+    // Members are numbered in the order they joined; the door shows the number.
+    const [seat] = await db.select({ n: count() }).from(users).where(lte(users.createdAt, user.createdAt));
+
     const token = await signToken(user.id);
     await setSessionCookie(token);
 
@@ -74,6 +77,7 @@ export async function POST(request: Request) {
         username: user.username,
         displayName: user.displayName,
       },
+      memberNumber: seat?.n ?? null,
     });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

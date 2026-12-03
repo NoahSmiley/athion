@@ -62,6 +62,10 @@ export function Header({ user }: { user: HeaderUser }) {
     }
   };
 
+  // Visitors who aren't signed in only reach the policy and handoff pages;
+  // the projects are for members, so the bar shows nothing to open.
+  const items = user ? nav : [];
+
   const current = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -96,7 +100,7 @@ export function Header({ user }: { user: HeaderUser }) {
                   className="h-full min-w-0 nav-desktop:-me-6 nav-desktop:mask-[linear-gradient(to_right,black,black_calc(100%-1.5rem),transparent_calc(100%-0.5rem),transparent)] nav-desktop:[-webkit-mask-image:linear-gradient(to_right,black,black_calc(100%-1.5rem),transparent_calc(100%-0.5rem),transparent)] nav-desktop:focus-within:mask-none nav-desktop:focus-within:[-webkit-mask-image:none] rtl:mask-[linear-gradient(to_left,black,black_calc(100%-1.5rem),transparent_calc(100%-0.5rem),transparent)] rtl:[-webkit-mask-image:linear-gradient(to_left,black,black_calc(100%-1.5rem),transparent_calc(100%-0.5rem),transparent)]"
                 >
                   <ul className="flex h-full min-w-0 scrollbar-none items-baseline gap-0 overflow-x-hidden whitespace-nowrap [-ms-overflow-style:none] focus-within:overflow-visible nav-desktop:pe-6 [&::-webkit-scrollbar]:hidden [&:has(>li:hover)>li:not(:hover)>*]:text-primary-60 not-has-aria-expanded:[&:has(>li>[aria-current=page])>li:not(:hover)>:not([aria-current=page],:focus-visible)]:text-primary-60">
-                    {nav.map((item) => (
+                    {items.map((item) => (
                       <li key={item.href} className="group/desktop-nav-item relative flex h-full items-center">
                         <a
                           className="transition ease-curve-a duration-250 group/desktop-nav-trigger duration-fast inline-flex h-full items-center transition-colors motion-reduce:transition-none hover:text-primary-100 focus-visible:text-primary-100 focus-visible:outline-none cursor-pointer text-primary-100"
@@ -117,9 +121,11 @@ export function Header({ user }: { user: HeaderUser }) {
               <div className="ms-auto flex shrink-0 items-center ps-1 nav-desktop:ms-0 nav-desktop:me-auto">
                 <div className="relative z-51">
                   <div className="rounded-full transition duration-short ease-primary delay-200">
-                    <button type="button" className={iconButton} aria-label="Open Search" onClick={search}>
-                      <Sprite name="magnifying-glass-lg" size={16} />
-                    </button>
+                    {user && (
+                      <button type="button" className={iconButton} aria-label="Open Search" onClick={search}>
+                        <Sprite name="magnifying-glass-lg" size={16} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -140,25 +146,20 @@ export function Header({ user }: { user: HeaderUser }) {
                       </button>
                     </>
                   ) : (
-                    <>
-                      <a className={textButton} href="/login">
-                        Log in
-                      </a>
-                      <a
-                        className={`${pill} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12 disabled:bg-primary-4 disabled:text-primary-60 focus:bg-primary-12 focus:outline-primary-12`}
-                        href="/signup"
-                      >
-                        Create account
-                      </a>
-                    </>
+                    <a
+                      className={`${pill} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12 disabled:bg-primary-4 disabled:text-primary-60 focus:bg-primary-12 focus:outline-primary-12`}
+                      href="/login"
+                    >
+                      Sign in
+                    </a>
                   )}
-                  <a
+                  {user && <a
                     href="https://prime.athion.me"
                     className={`${pill} hidden md:inline-flex bg-primary-100 text-secondary-100 px-5 hover:bg-primary-80 disabled:bg-primary-4 disabled:text-primary-60 focus:bg-primary-80 focus:outline-primary-12`}
                   >
                     Open Prime
                     <ArrowOut />
-                  </a>
+                  </a>}
                 </div>
                 <button
                   type="button"
@@ -189,7 +190,7 @@ export function Header({ user }: { user: HeaderUser }) {
               <div className="col-start-1 row-start-1">
                 <div className="">
                   <ul className="space-y-4">
-                    {nav.map((item) => (
+                    {items.map((item) => (
                       <li key={item.href}>
                         <a
                           href={item.href}
@@ -212,19 +213,16 @@ export function Header({ user }: { user: HeaderUser }) {
                         </button>
                       </>
                     ) : (
-                      <>
-                        <a className={`${pill} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12`} href="/login">
-                          Log in
-                        </a>
-                        <a className={`${pill} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12`} href="/signup">
-                          Create account
-                        </a>
-                      </>
+                      <a className={`${pill} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12`} href="/login">
+                        Sign in
+                      </a>
                     )}
-                    <a className={`${pill} bg-primary-100 text-secondary-100 px-5 hover:bg-primary-80`} href="https://prime.athion.me">
-                      Open Prime
-                      <ArrowOut />
-                    </a>
+                    {user && (
+                      <a className={`${pill} bg-primary-100 text-secondary-100 px-5 hover:bg-primary-80`} href="https://prime.athion.me">
+                        Open Prime
+                        <ArrowOut />
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>

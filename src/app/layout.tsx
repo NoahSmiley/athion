@@ -3,11 +3,12 @@ import "./vendor/openai.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://athion.me"),
   title: {
     default: "Athion",
     template: "%s | Athion",
   },
-  description: "Volumes, Prime, Flux and the homelab behind them.",
+  description: "A private library of music, film and books. By invitation only.",
 };
 
 export const viewport: Viewport = {

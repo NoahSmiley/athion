@@ -15,7 +15,7 @@ export async function Shell({ children, narrow = false }: { children: React.Reac
         <main id="main" tabIndex={-1} className="@container relative z-1 outline-none">
           {narrow ? <div className="max-w-container"><div className="legacy-page">{children}</div></div> : children}
         </main>
-        <Footer admin={admin} />
+        <Footer admin={admin} member={!!me} />
       </div>
     </div>
   );

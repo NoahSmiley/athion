@@ -15,8 +15,7 @@ const destinations: Dest[] = [
   { label: "Activate a TV", href: "/activate", keywords: "code apple tv sign in device" },
   { label: "Service status", href: "https://status.athion.me", keywords: "up down outage uptime status" },
   { label: "Rack plan", href: "/rack", keywords: "cables ports 3d plan" },
-  { label: "Log in", href: "/login", keywords: "sign in account password" },
-  { label: "Create account", href: "/signup", keywords: "sign up invite join register access code" },
+  { label: "Settings", href: "/settings", keywords: "account password profile name email" },
   { label: "Privacy", href: "/privacy", keywords: "data policy delete" },
 ];
 

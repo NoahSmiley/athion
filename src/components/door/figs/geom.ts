@@ -4,13 +4,20 @@ export type V2 = [number, number];
 export type V3 = [number, number, number];
 // o outline, d detail, f fine, m dimension or leader, c centre line (dash-dot).
 export type Kind = "o" | "d" | "f" | "m" | "c";
-export type Line = { pts3: V3[]; kind: Kind; label?: string; at?: V3; off?: V2; ticks?: boolean; small?: boolean };
+// UI text inside a drawing: s is the text, size its height in the figure's own
+// units (so it scales with the drawing), drawn at `at` once the pen gets there and
+// revealed left to right as if typed. sans by default; mono for code and numbers.
+export type Text = { s: string; size: number; align?: "left" | "center" | "right"; weight?: 400 | 500 | 600; mono?: boolean; alpha?: number };
+export type Line = { pts3: V3[]; kind: Kind; label?: string; at?: V3; off?: V2; ticks?: boolean; small?: boolean; text?: Text; hidden?: boolean };
 // A reference numeral on a curved leader. The pen numbers them from the figure's own
 // number in list order (FIG. 3: 30, 32, 34...), so n is only a note for the reader of
 // the code. d is the leader's end offset in screen pixels (default: down and to the
 // right); up is the older shorthand for a short rise.
 export type Callout = { from: V3; n?: string; up?: boolean; d?: V2 };
-export type Fig = { lines: Line[]; proj: (p: V3) => V2; callouts: Callout[] };
+// frame: the visible window [x0, y0, x1, y1] in projected units. When set, the
+// drawing is scaled to the frame and anything outside it is cut off, so panels can
+// bleed off the edges the way product shots do. Callouts are not cut.
+export type Fig = { lines: Line[]; proj: (p: V3) => V2; callouts: Callout[]; frame?: [number, number, number, number] };
 
 export const TAU = Math.PI * 2;
 
@@ -98,4 +105,11 @@ export function clipOut(pts: V2[], masks: V2[][], step = 0.6): V2[][] {
   }
   if (cur.length > 1) runs.push(cur);
   return runs;
+}
+
+// A line of UI text at (x, y) in a flat (y-down) figure. The pen spends time on it
+// in proportion to its length, so text types in as the drawing goes.
+export function textLine(x: number, y: number, t: Text): Line {
+  const w = t.s.length * t.size * (t.mono ? 0.6 : 0.52), x0 = t.align === "center" ? x - w / 2 : t.align === "right" ? x - w : x;
+  return { pts3: [[x0, y, 0], [x0 + w, y, 0]], kind: "f", hidden: true, at: [x, y, 0], text: t };
 }

@@ -5,13 +5,14 @@
 // Framework-free: startPlotter(canvas, pen, opts) draws into two stacked canvases
 // sized to their parent and returns controls.
 
-import { type Fig, type Kind, type V2, TAU } from "./figs/geom";
+import { type Fig, type Kind, type Text, type V2, TAU } from "./figs/geom";
 import { figAP, figDetail, figStack } from "./figs/hardware";
 import { figBook, figPhone, figTV, figVoice } from "./figs/products";
 
 type Seg = {
   pts: V2[]; cum: number[]; len: number; start: number; kind: Kind; ticks?: boolean;
   label?: string; lp?: V2; small?: boolean; ref?: boolean; align?: CanvasTextAlign;
+  hidden?: boolean; text?: Text; tp?: V2; tpx?: number;
 };
 
 export const FIGS: (() => Fig)[] = [figPhone, figBook, figTV, figVoice, figStack, figDetail, figAP];
@@ -44,10 +45,13 @@ export type PlotOptions = {
 
 export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts: PlotOptions = {}): Plotter {
   const ctx = cv.getContext("2d")!, pen = fx.getContext("2d")!;
-  const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "ui-monospace, Menlo, monospace";
+  const css = getComputedStyle(document.documentElement);
+  const mono = css.getPropertyValue("--font-mono").trim() || "ui-monospace, Menlo, monospace";
+  const sans = css.getPropertyValue("--font-sans").trim() || '"OpenAI Sans", system-ui, sans-serif';
   const figs = opts.figs ?? FIGS, loop = opts.loop ?? true, bare = !!opts.bare, showLabel = !bare && (opts.label ?? true);
   let W = 0, H = 0, fi = opts.only ?? 0, prog = 0, phase: "plot" | "hold" | "fade" | "idle" = opts.play === false ? "idle" : "plot", clock = 0, raf = 0, last = 0;
   let fade = FADE;
+  let clip: number[] | null = null;
   let plan: { segs: Seg[]; total: number; speed: number; fig: string; figAt: V2; box: number[] } = { segs: [], total: 1, speed: 1, fig: "", figAt: [0, 0], box: [0, 0, 0, 0] };
 
   function size() {
@@ -69,7 +73,9 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
     if (bare) { f.lines = f.lines.filter((l) => l.kind !== "m"); f.callouts = []; }
     const raw = f.lines.map((l) => l.pts3.map(f.proj));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const pts of raw) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    clip = null;
+    if (f.frame) [x0, y0, x1, y1] = f.frame;
+    else for (const pts of raw) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     const b = frame(), pad = opts.pad ?? Math.round(Math.min(40, Math.max(18, Math.min(b.w, b.h) * 0.07))), s = Math.min((b.w - pad * 2) / (x1 - x0), (b.h - pad * 2) / (y1 - y0));
     const ox = b.x + (b.w - (x1 - x0) * s) / 2 - x0 * s, oy = b.y + (b.h - (y1 - y0) * s) / 2 - y0 * s;
     const T = ([x, y]: V2): V2 => [ox + x * s, oy + y * s];
@@ -78,7 +84,11 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
     const measure = (pts: V2[]) => { let len = 0; const cum = [0]; for (let k = 1; k < pts.length; k++) { len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); cum.push(len); } return { len, cum }; };
     f.lines.forEach((l, i) => {
       const pts = raw[i].map(T), { len, cum } = measure(pts);
-      const seg: Seg = { pts, cum, len, start: total, kind: l.kind, ticks: l.ticks };
+      const seg: Seg = { pts, cum, len, start: total, kind: l.kind, ticks: l.ticks, hidden: l.hidden };
+      if (l.text && l.at) {
+        const px = l.text.size * s;
+        if (bare && px < 6) { seg.hidden = true; } else { seg.text = l.text; seg.tp = T(f.proj(l.at)); seg.tpx = px; }
+      }
       if (l.label && l.at && l.off) { const p = T(f.proj(l.at)); seg.label = l.label; seg.lp = [p[0] + l.off[0], p[1] + l.off[1]]; seg.small = l.small; }
       segs.push(seg); total += len + 6;
     });
@@ -94,6 +104,7 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
       segs.push({ pts, cum, len, start: total, kind: "m", label: String(num * 10 + ci * 2), lp, ref: true, align: dx < 0 ? "right" : "left" });
       total += len + 6;
     });
+    if (f.frame) clip = [ox + x0 * s, oy + y0 * s, (x1 - x0) * s, (y1 - y0) * s];
     const box = [ox + x0 * s - 28, oy + y0 * s - 28, ox + x1 * s + 56, oy + y1 * s + 28];
     plan = { segs, total, speed: total / (opts.seconds ?? PLOT), fig, box, figAt: b.portrait ? [b.x + pad, b.y + b.h + 4] : [b.x + pad, b.y + b.h - 8] };
   }
@@ -115,12 +126,32 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
     if (phase === "idle") return;
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     let tip: V2 | null = null;
+    let clipped = false;
     for (const seg of plan.segs) {
       if (seg.start > prog) break;
+      // Lines and text stay inside the frame; the numerals' leaders may leave it.
+      if (clip && !seg.ref && !clipped) { ctx.save(); ctx.beginPath(); ctx.rect(clip[0], clip[1], clip[2], clip[3]); ctx.clip(); clipped = true; }
+      if (clip && seg.ref && clipped) { ctx.restore(); clipped = false; }
       const [a, w] = STYLE[seg.kind];
+      const upto = Math.min(seg.len, prog - seg.start);
+      if (seg.text && seg.tp && seg.tpx) {
+        // Typed in: clip the text to the share of its run the pen has covered.
+        const t = seg.text, k = seg.len ? upto / seg.len : 1;
+        ctx.save();
+        ctx.font = `${t.weight ?? 400} ${seg.tpx}px ${t.mono ? mono : sans}`;
+        ctx.textAlign = t.align ?? "left"; ctx.textBaseline = "alphabetic";
+        const tw = ctx.measureText(t.s).width, x0 = t.align === "center" ? seg.tp[0] - tw / 2 : t.align === "right" ? seg.tp[0] - tw : seg.tp[0];
+        ctx.beginPath(); ctx.rect(x0 - 2, seg.tp[1] - seg.tpx * 1.2, (tw + 4) * k, seg.tpx * 1.6); ctx.clip();
+        ctx.fillStyle = white((t.alpha ?? 0.82) * alpha);
+        ctx.fillText(t.s, seg.tp[0], seg.tp[1]);
+        ctx.restore();
+        if (upto < seg.len) tip = [x0 + tw * k, seg.tp[1] - seg.tpx * 0.35];
+        continue;
+      }
+      if (seg.hidden) continue;
       ctx.strokeStyle = white(a * alpha); ctx.lineWidth = w;
       ctx.setLineDash(seg.kind === "c" ? [14, 4, 2, 4] : []);
-      const upto = Math.min(seg.len, prog - seg.start), end = partial(seg, upto);
+      const end = partial(seg, upto);
       ctx.setLineDash([]);
       if (upto < seg.len) { tip = end; continue; }
       if (seg.ticks) for (const p of [seg.pts[0], seg.pts[seg.pts.length - 1]]) { ctx.beginPath(); ctx.moveTo(p[0] - 3.5, p[1] + 3.5); ctx.lineTo(p[0] + 3.5, p[1] - 3.5); ctx.stroke(); }
@@ -132,6 +163,7 @@ export function startPlotter(cv: HTMLCanvasElement, fx: HTMLCanvasElement, opts:
         ctx.fillText(seg.label, seg.lp[0], seg.lp[1]);
       }
     }
+    if (clipped) ctx.restore();
     if (prog >= plan.total && showLabel) {
       ctx.fillStyle = white(0.5 * alpha); ctx.font = `11px ${mono}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
       ctx.fillText(plan.fig.split("").join(" "), plan.figAt[0], plan.figAt[1]);

@@ -154,7 +154,7 @@ export const pages: Record<string, ProductPage> = {
       {
         id: "encryption",
         heading: "Keys that never leave your device",
-        body: "Each person's key pair is made on their own device and the private half never leaves it. Direct messages are end-to-end encrypted with keys derived between the two people; channels, voice and video are encrypted in transit.",
+        body: "Each person's key pair is made on their own device and the private half never leaves it. Direct messages are end-to-end encrypted, and a call shows a code everyone in it can compare: only the people in the room hold its keys, and the server passes the audio along without being able to hear it.",
         fig: "keys",
       },
       {

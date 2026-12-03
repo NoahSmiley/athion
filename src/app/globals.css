@@ -193,7 +193,7 @@ html:has(.plot-field) body { overflow-x: clip; }
 .product-runs { column-gap: 48px; }
 .product-hero-fig { max-width: 1100px; margin-top: 64px; }
 .product-hero-fig .plot { aspect-ratio: 5 / 3; }
-.product-feature-fig { aspect-ratio: 1; }
+.product-feature-fig { aspect-ratio: 16 / 9; } /* the feature shots are composed 16:9, like Codex's */
 @media (min-width: 768px) {
   .product-runs-figure, .product-hero-fig { margin-top: 80px; }
   .product-runs { column-gap: 80px; }

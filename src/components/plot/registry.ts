@@ -3,15 +3,18 @@
 import type { Fig } from "@/components/door/figs/geom";
 import { figAP, figDetail, figStack } from "@/components/door/figs/hardware";
 import { figBook, figPhone, figTV, figVoice } from "@/components/door/figs/products";
-import { figActivate, figStream, figWeb } from "@/components/door/figs/prime";
-import { figFluxApp, figKeys } from "@/components/door/figs/flux";
-import { figCabinet, figContainers, figPath } from "@/components/door/figs/homelab";
-import { figDevices, figRadio, figReadAlong, figSignal } from "@/components/door/figs/volumes";
+import { figFluxApp } from "@/components/door/figs/flux";
+import { figCabinet, figPath } from "@/components/door/figs/homelab";
+import { figDevices } from "@/components/door/figs/volumes";
 import { figCeiling, figDirect, figHouse, figNetwork } from "@/components/door/figs/homelab-more";
-import { figBadge, figDac, figPageTurn, figReader, figVolumesCover } from "@/components/door/figs/volumes-more";
+import { figBadge, figDac, figPageTurn, figVolumesCover } from "@/components/door/figs/volumes-more";
 import { figAccounts, figArchive, figDesktops, figShelf, figSpotify } from "@/components/door/figs/volumes-news";
 import { figLivingRoom, figPrimeCard, figWebPlayer } from "@/components/door/figs/prime-more";
-import { figHeadset, figVoiceRoom } from "@/components/door/figs/flux-more";
+import { figHeadset } from "@/components/door/figs/flux-more";
+import { figUiActivate, figUiPlayback, figUiWeb } from "@/components/door/figs/prime-ui";
+import { figUiKeys, figUiVoiceRoom } from "@/components/door/figs/flux-ui";
+import { figUiAudiobooks, figUiReadAlong, figUiReader, figUiSignal } from "@/components/door/figs/volumes-ui";
+import { figUiContainers } from "@/components/door/figs/homelab-ui";
 
 // Each name belongs to one place on the site; nothing is shown twice. The landing's
 // own seven (phone, book, tv, voice, stack, switch, ap) stay on the landing.
@@ -26,10 +29,10 @@ export const FIGURES = {
   ap: figAP,
   // Volumes page
   devices: figDevices,
-  signal: figSignal,
-  radio: figRadio,
-  readalong: figReadAlong,
-  reader: figReader,
+  signal: figUiSignal,
+  radio: figUiAudiobooks,
+  readalong: figUiReadAlong,
+  reader: figUiReader,
   // Home page: covers, stories, the Volumes rail
   volumesCover: figVolumesCover,
   primeCard: figPrimeCard,
@@ -47,16 +50,16 @@ export const FIGURES = {
   // Prime page
   livingRoom: figLivingRoom,
   webPlayer: figWebPlayer,
-  activate: figActivate,
-  stream: figStream,
-  web: figWeb,
+  activate: figUiActivate,
+  stream: figUiPlayback,
+  web: figUiWeb,
   // Flux page
   fluxapp: figFluxApp,
-  keys: figKeys,
-  voiceRoom: figVoiceRoom,
+  keys: figUiKeys,
+  voiceRoom: figUiVoiceRoom,
   // Homelab page
   cabinet: figCabinet,
-  containers: figContainers,
+  containers: figUiContainers,
   path: figPath,
   network: figNetwork,
   ceiling: figCeiling,

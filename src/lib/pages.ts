@@ -142,7 +142,10 @@ export const pages: Record<string, ProductPage> = {
     field: "ink",
     title: "Talk it over in Flux",
     sub: "Group chat with voice rooms, screen sharing, and messages only the two of you can read.",
-    actions: [{ label: "See what it does", href: "#features" }],
+    actions: [
+      { label: "Download for Windows", href: "/download/flux/windows" },
+      { label: "See what it does", href: "#features" },
+    ],
     runsOn: { caption: "Built for", names: ["Mac", "Windows", "iPhone"] },
     hero: "fluxapp",
     card: "headset",
@@ -178,9 +181,9 @@ export const pages: Record<string, ProductPage> = {
       ],
     },
     close: {
-      title: "Flux is in development",
-      sub: "The new version is being built now. We'll let you know when it's ready.",
-      actions: [{ label: "Back to Athion", href: "/" }],
+      title: "Get Flux for Windows",
+      sub: "Sign in with your Athion account. The Mac and iPhone apps are on the way.",
+      actions: [{ label: "Download for Windows", href: "/download/flux/windows" }],
     },
   },
   homelab: {

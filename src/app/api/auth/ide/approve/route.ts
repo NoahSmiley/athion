@@ -8,9 +8,12 @@ import { isCode } from "@/lib/ide-auth";
 /** POST { code }: the signed-in user approves an app's sign-in from the approval page. */
 export async function POST(request: Request) {
   // The session cookie is SameSite=Lax, so other sites can't post here with it; checking
-  // the origin as well keeps it that way if the cookie settings ever change.
+  // the origin as well keeps it that way if the cookie settings ever change. The origin is
+  // compared with the Host the browser sent (Caddy passes it through), not request.url:
+  // behind the proxy request.url is always localhost:3000.
   const origin = request.headers.get("origin");
-  if (origin && new URL(origin).host !== new URL(request.url).host) {
+  const host = request.headers.get("host");
+  if (origin && new URL(origin).host !== host) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 
-// /download/volumes/mac, /download/volumes/windows and /download/flux/windows: the
+// /download/<app>/mac and /download/<app>/windows, for Volumes and Flux: the
 // newest desktop build, read from the manifest the rack serves under /dl, so the
 // buttons never point at an old version.
 const APPS: Record<string, { dir: string; fallback: Record<string, string> }> = {
@@ -15,7 +15,8 @@ const APPS: Record<string, { dir: string; fallback: Record<string, string> }> = 
   flux: {
     dir: "flux",
     fallback: {
-      windows: "https://athion.me/dl/flux/Flux_0.5.3_x64-setup.exe",
+      mac: "https://athion.me/dl/flux/Flux_0.6.1_aarch64.dmg",
+      windows: "https://athion.me/dl/flux/Flux_0.6.1_x64-setup.exe",
     },
   },
 };
@@ -33,7 +34,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ app: st
   } catch {
     // No manifest on this machine (local development): use the last known build.
   }
-  // An app without a build for this platform (Flux has no Mac download yet).
+  // An app without a build for this platform.
   if (!url) return new NextResponse("Not found", { status: 404 });
   return NextResponse.redirect(url, 302);
 }

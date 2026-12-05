@@ -143,10 +143,10 @@ export const pages: Record<string, ProductPage> = {
     title: "Talk it over in Flux",
     sub: "Group chat with voice rooms, screen sharing, and messages only the two of you can read.",
     actions: [
+      { label: "Download for Mac", href: "/download/flux/mac" },
       { label: "Download for Windows", href: "/download/flux/windows" },
-      { label: "See what it does", href: "#features" },
     ],
-    runsOn: { caption: "Built for", names: ["Mac", "Windows", "iPhone"] },
+    runsOn: { caption: "Built for", names: ["Mac", "Windows"] },
     hero: "fluxapp",
     card: "headset",
     featuresTitle: "Better than the app it replaces",
@@ -181,9 +181,12 @@ export const pages: Record<string, ProductPage> = {
       ],
     },
     close: {
-      title: "Get Flux for Windows",
-      sub: "Sign in with your Athion account. The Mac and iPhone apps are on the way.",
-      actions: [{ label: "Download for Windows", href: "/download/flux/windows" }],
+      title: "Get Flux",
+      sub: "Sign in with your Athion account on Mac or Windows.",
+      actions: [
+        { label: "Download for Mac", href: "/download/flux/mac" },
+        { label: "Download for Windows", href: "/download/flux/windows" },
+      ],
     },
   },
   homelab: {

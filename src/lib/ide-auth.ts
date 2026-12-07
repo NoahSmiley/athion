@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { checkRateLimit, clientIp } from "./rate-limit";
 
 /** How long a sign-in code stays usable, and how long the app's token lives after that. */
 export const CODE_TTL_MS = 10 * 60 * 1000;
@@ -101,17 +102,57 @@ export function appShowingSecret(request: Request): string | null {
 export const INITIATE_PER_ADDRESS_PER_MINUTE = 30;
 
 /**
- * Codes an app's own server may start a minute, sign-ins and re-auth codes together. They are
- * counted per app, not per address: every sign-in and approval of the app's members comes
- * from its one server. 300 is ten times one address's limit: one code per person, with room
- * for retries, lets a few hundred people start signing in or confirming within the same
- * minute (everyone at once after a forced sign-out, say), and more spread over a few minutes.
- * A code lives ten minutes, so an app has at most 3,000 open at once, which also bounds what a
- * leaked secret can start before it is changed.
+ * Sign-in codes an app's own server may start a minute. They are counted per app, not per
+ * address: every sign-in of the app's members comes from its one server. 300 is ten times one
+ * address's limit: one code per person, with room for retries, lets a few hundred people start
+ * signing in within the same minute (everyone at once after a forced sign-out, say), and more
+ * spread over a few minutes. A code lives ten minutes, so an app has at most 3,000 sign-in
+ * codes open at once, which also bounds what a leaked secret can start before it is changed.
  */
 export const APP_INITIATE_PER_MINUTE = 300;
 
+/**
+ * Re-auth codes an app's own server may start a minute, counted apart from its sign-ins: anyone
+ * can make an app start a sign-in, and no number of those may hold up a person confirming a key
+ * change. Approvals are rare (setting up, starting over, removing a computer): a few a day, or
+ * a burst on the day an update asks everyone to set up. 120, two a second, covers that burst
+ * with room for retries, and each app also limits its own users. A code lives ten minutes, so
+ * an app has at most 1,200 re-auth codes open at once.
+ */
+export const APP_REAUTH_PER_MINUTE = 120;
+
+/** A rate-limit bucket: its key, how many it allows, and over how long. */
+export type InitiateBudget = { key: string; limit: number; windowMs: number };
+
+/**
+ * The bucket one initiate request counts against, by whether it asks for a re-auth code. An
+ * app's own server, showing its secret, has two of the app's: one for re-auth codes
+ * (APP_REAUTH_PER_MINUTE) and one for sign-ins (APP_INITIATE_PER_MINUTE), so sign-in starts
+ * never use up approvals. Every other request, a missing or wrong secret included, counts
+ * against its address (INITIATE_PER_ADDRESS_PER_MINUTE), whatever it asks for.
+ */
+export function initiateBudget(request: Request, reauth: boolean): InitiateBudget {
+  const app = appShowingSecret(request);
+  if (!app) return { key: `ide-initiate:ip:${clientIp(request)}`, limit: INITIATE_PER_ADDRESS_PER_MINUTE, windowMs: 60_000 };
+  return reauth
+    ? { key: `ide-initiate:app:${app}:reauth`, limit: APP_REAUTH_PER_MINUTE, windowMs: 60_000 }
+    : { key: `ide-initiate:app:${app}:sign-in`, limit: APP_INITIATE_PER_MINUTE, windowMs: 60_000 };
+}
+
+/**
+ * Counts one initiate request against its bucket (initiateBudget), as the initiate route does:
+ * whether it may go on, and if not, how long until it may.
+ */
+export function takeInitiateBudget(request: Request, reauth: boolean): { ok: boolean; retryAfterMs: number } {
+  const { key, limit, windowMs } = initiateBudget(request, reauth);
+  const { ok, retryAfterMs } = checkRateLimit(key, limit, windowMs);
+  return { ok, retryAfterMs };
+}
+
 export type InitiateBody = { ok: true; reauth: Reauth | null } | { ok: false; error: string };
+
+/** The longest initiate body taken, in bytes (real ones are a few dozen). */
+export const MAX_INITIATE_BODY = 4096;
 
 /**
  * The body of POST /api/auth/ide/initiate. None (or one without `reauth`) starts a sign-in,
@@ -121,7 +162,7 @@ export type InitiateBody = { ok: true; reauth: Reauth | null } | { ok: false; er
  */
 export function parseInitiateBody(raw: string): InitiateBody {
   if (!raw.trim()) return { ok: true, reauth: null };
-  if (raw.length > 4096) return { ok: false, error: "The request body is too large." };
+  if (raw.length > MAX_INITIATE_BODY) return { ok: false, error: "The request body is too large." };
 
   let body: unknown;
   try {

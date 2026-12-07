@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
-import {
-  APP_INITIATE_PER_MINUTE, CODE_TTL_MS, INITIATE_PER_ADDRESS_PER_MINUTE, appShowingSecret, hasAppSecret, newSecret,
-  parseInitiateBody,
-} from "@/lib/ide-auth";
-import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { CODE_TTL_MS, MAX_INITIATE_BODY, hasAppSecret, newSecret, parseInitiateBody, takeInitiateBudget, type InitiateBody } from "@/lib/ide-auth";
 
 /**
  * POST: an app starts a sign-in. Called server-to-server by the app's backend.
@@ -13,25 +9,20 @@ import { checkRateLimit, clientIp } from "@/lib/rate-limit";
  * person has to confirm it's them with their password (see lib/ide-auth.ts). Only the app's
  * backend can ask for one: it sends the app's secret as `Authorization: Bearer <secret>`.
  *
- * Requests are counted per address, except an app's own server's: one that shows its app's
- * secret is counted against the app's budget (APP_INITIATE_PER_MINUTE), since all of the app's
- * sign-ins and approvals come from that one server. A missing or wrong secret counts against
- * the address, so it can't be used to get around the address limit.
+ * Every request counts against a rate limit first (takeInitiateBudget): an app's own server
+ * against the app's re-auth budget or its sign-in budget, by what it asks for, so sign-ins can't
+ * use up approvals; anyone else, a missing or wrong secret included, against its address. Only
+ * the first MAX_INITIATE_BODY bytes of the body are read before that.
  */
 export async function POST(request: Request) {
-  const app = appShowingSecret(request);
-  const limit = app
-    ? checkRateLimit(`ide-initiate:app:${app}`, APP_INITIATE_PER_MINUTE, 60_000)
-    : checkRateLimit(`ide-initiate:ip:${clientIp(request)}`, INITIATE_PER_ADDRESS_PER_MINUTE, 60_000);
+  const body = await readBody(request);
+  const limit = takeInitiateBudget(request, body.ok && body.reauth !== null);
   if (!limit.ok) {
     return NextResponse.json(
       { error: "Too many requests" },
       { status: 429, headers: { "retry-after": String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))) } },
     );
   }
-
-  const raw = await request.text().catch(() => null);
-  const body = raw === null ? ({ ok: false, error: "The request body couldn't be read." } as const) : parseInitiateBody(raw);
   if (!body.ok) return NextResponse.json({ error: body.error }, { status: 400 });
   if (body.reauth && !hasAppSecret(request, body.reauth.app)) {
     return NextResponse.json(
@@ -53,4 +44,33 @@ export async function POST(request: Request) {
     expiresAt: expiresAt.toISOString(),
     ...(body.reauth && { reauth: { app: body.reauth.app, action: body.reauth.action } }),
   });
+}
+
+/** The body, parsed, read no further than MAX_INITIATE_BODY bytes. */
+async function readBody(request: Request): Promise<InitiateBody> {
+  const reader = request.body?.getReader();
+  if (!reader) return parseInitiateBody("");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_INITIATE_BODY) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, error: "The request body is too large." };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, error: "The request body couldn't be read." };
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return parseInitiateBody(new TextDecoder().decode(bytes));
 }

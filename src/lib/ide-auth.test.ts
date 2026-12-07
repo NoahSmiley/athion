@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MIN_APP_SECRET_LENGTH, REAUTH_APPS, appShowingSecret, fromThisSite, hasAppSecret, ideAppName, parseInitiateBody, reauthPhrase,
+  APP_INITIATE_PER_MINUTE, APP_REAUTH_PER_MINUTE, INITIATE_PER_ADDRESS_PER_MINUTE, MIN_APP_SECRET_LENGTH, REAUTH_APPS, appShowingSecret,
+  fromThisSite, hasAppSecret, ideAppName, initiateBudget, parseInitiateBody, reauthPhrase,
 } from "./ide-auth";
 
 const body = (reauth: unknown) => parseInitiateBody(JSON.stringify({ reauth }));
@@ -148,6 +149,29 @@ test("a request's app is the one whose secret it shows: none for a missing or wr
     }
   });
   withSecret(undefined, () => assert.equal(appShowingSecret(request(`Bearer ${SECRET}`)), null, "not while it is unset"));
+});
+
+test("an initiate request counts against Flux's re-auth or sign-in budget when it shows Flux's secret, else against its address", () => {
+  const from = (authorization?: string) =>
+    ({ headers: new Headers({ "x-forwarded-for": "203.0.113.5, 10.0.0.1", ...(authorization !== undefined && { authorization }) }) }) as Request;
+  withSecret(SECRET, () => {
+    assert.deepEqual(initiateBudget(from(`Bearer ${SECRET}`), true), {
+      key: "ide-initiate:app:flux:reauth", limit: APP_REAUTH_PER_MINUTE, windowMs: 60_000,
+    });
+    assert.deepEqual(initiateBudget(from(`Bearer ${SECRET}`), false), {
+      key: "ide-initiate:app:flux:sign-in", limit: APP_INITIATE_PER_MINUTE, windowMs: 60_000,
+    });
+    for (const reauth of [true, false]) {
+      for (const authorization of [undefined, `Bearer ${SECRET.slice(1)}`, `Basic ${SECRET}`]) {
+        assert.deepEqual(initiateBudget(from(authorization), reauth), {
+          key: "ide-initiate:ip:203.0.113.5", limit: INITIATE_PER_ADDRESS_PER_MINUTE, windowMs: 60_000,
+        }, `${reauth} ${authorization}`);
+      }
+    }
+  });
+  assert.equal(APP_INITIATE_PER_MINUTE, 300);
+  assert.equal(APP_REAUTH_PER_MINUTE, 120);
+  assert.equal(INITIATE_PER_ADDRESS_PER_MINUTE, 30);
 });
 
 test("browser requests count as this site's only when the Origin matches the Host", () => {

@@ -77,6 +77,32 @@ export function hasAppSecret(request: Request, app: string): boolean {
   return timingSafeEqual(digest(shown), digest(secret));
 }
 
+/**
+ * The app whose secret a request shows, or null. Every app's secret is checked, each in
+ * constant time, whichever matches.
+ */
+export function appShowingSecret(request: Request): string | null {
+  let found: string | null = null;
+  for (const app of Object.keys(REAUTH_APPS)) {
+    if (hasAppSecret(request, app) && found === null) found = app;
+  }
+  return found;
+}
+
+/** Codes one address may start a minute, unless it shows an app's secret. */
+export const INITIATE_PER_ADDRESS_PER_MINUTE = 30;
+
+/**
+ * Codes an app's own server may start a minute, sign-ins and re-auth codes together. They are
+ * counted per app, not per address: every sign-in and approval of the app's members comes
+ * from its one server. 300 is ten times one address's limit: one code per person, with room
+ * for retries, lets a few hundred people start signing in or confirming within the same
+ * minute (everyone at once after a forced sign-out, say), and more spread over a few minutes.
+ * A code lives ten minutes, so an app has at most 3,000 open at once, which also bounds what a
+ * leaked secret can start before it is changed.
+ */
+export const APP_INITIATE_PER_MINUTE = 300;
+
 export type InitiateBody = { ok: true; reauth: Reauth | null } | { ok: false; error: string };
 
 /**

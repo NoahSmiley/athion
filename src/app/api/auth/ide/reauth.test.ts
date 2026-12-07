@@ -83,10 +83,10 @@ describe("re-auth codes", { skip }, () => {
     return { id: rows[0].id, email, cookie: cookie.split(";")[0] };
   }
 
-  /** Starts a code; `authorization` is the header Flux's server would send. */
-  async function initiate(json?: unknown, authorization?: string): Promise<Reply> {
+  /** Starts a code; `authorization` is the header Flux's server would send, `ip` the address it comes from. */
+  async function initiate(json?: unknown, authorization?: string, ip?: string): Promise<Reply> {
     const headers = authorization === undefined ? undefined : { authorization };
-    const res = await call("/api/auth/ide/initiate", json === undefined ? { method: "POST", headers } : { json, headers });
+    const res = await call("/api/auth/ide/initiate", json === undefined ? { method: "POST", headers, ip } : { json, headers, ip });
     if (res.status === 200) codes.push(res.body.code);
     return res;
   }
@@ -216,6 +216,33 @@ describe("re-auth codes", { skip }, () => {
     }
     assert.equal((await call("/api/auth/ide/initiate", { raw: "{not json", headers: { authorization: bearer } })).status, 400);
     assert.equal(await countCodes(), before, "nothing was stored");
+  });
+
+  test("initiate counts a missing or wrong secret against the address; Flux's server, showing its secret, isn't held to that limit", async () => {
+    const ip = `initiate-limit-${run}`;
+    const remove = { reauth: { app: "flux", action: "remove" } };
+    for (let i = 0; i < 30; i++) {
+      const res = await initiate(remove, i % 2 ? `Bearer ${APP_SECRET.slice(1)}` : undefined, ip);
+      assert.equal(res.status, 401, `request ${i + 1}`);
+    }
+    const over = await initiate(remove, `Bearer ${APP_SECRET}x`, ip);
+    assert.equal(over.status, 429, over.text);
+    assert.ok(Number(over.headers.get("retry-after")) > 0);
+    assert.equal((await initiate(undefined, undefined, ip)).status, 429, "a sign-in from that address waits too");
+
+    const approval = await initiate(remove, bearer, ip);
+    assert.equal(approval.status, 200, "Flux's server, from the same address, still starts approvals");
+    const signIn = await initiate(undefined, bearer, ip);
+    assert.equal(signIn.status, 200, "and sign-ins, which it may send its secret with too");
+    assert.deepEqual(Object.keys(signIn.body).sort(), ["code", "expiresAt"]);
+    assert.deepEqual(await row(signIn.body.code), {
+      user_id: null,
+      reauth_app: null,
+      reauth_action: null,
+      reauth_attempts: 0,
+      reauthenticated_at: null,
+      used_at: null,
+    });
   });
 
   test("one click can't approve a re-auth code", async () => {

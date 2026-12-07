@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
-import { CODE_TTL_MS, hasAppSecret, newSecret, parseInitiateBody } from "@/lib/ide-auth";
+import {
+  APP_INITIATE_PER_MINUTE, CODE_TTL_MS, INITIATE_PER_ADDRESS_PER_MINUTE, appShowingSecret, hasAppSecret, newSecret,
+  parseInitiateBody,
+} from "@/lib/ide-auth";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 
 /**
@@ -9,10 +12,23 @@ import { checkRateLimit, clientIp } from "@/lib/rate-limit";
  * With {"reauth": {"app": "<id>", "action": "<id>"}} it starts a re-auth code instead: the
  * person has to confirm it's them with their password (see lib/ide-auth.ts). Only the app's
  * backend can ask for one: it sends the app's secret as `Authorization: Bearer <secret>`.
+ *
+ * Requests are counted per address, except an app's own server's: one that shows its app's
+ * secret is counted against the app's budget (APP_INITIATE_PER_MINUTE), since all of the app's
+ * sign-ins and approvals come from that one server. A missing or wrong secret counts against
+ * the address, so it can't be used to get around the address limit.
  */
 export async function POST(request: Request) {
-  const limit = checkRateLimit(`ide-initiate:${clientIp(request)}`, 30, 60_000);
-  if (!limit.ok) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  const app = appShowingSecret(request);
+  const limit = app
+    ? checkRateLimit(`ide-initiate:app:${app}`, APP_INITIATE_PER_MINUTE, 60_000)
+    : checkRateLimit(`ide-initiate:ip:${clientIp(request)}`, INITIATE_PER_ADDRESS_PER_MINUTE, 60_000);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      { status: 429, headers: { "retry-after": String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))) } },
+    );
+  }
 
   const raw = await request.text().catch(() => null);
   const body = raw === null ? ({ ok: false, error: "The request body couldn't be read." } as const) : parseInitiateBody(raw);

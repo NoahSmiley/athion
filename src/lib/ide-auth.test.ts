@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MIN_APP_SECRET_LENGTH, REAUTH_APPS, fromThisSite, hasAppSecret, parseInitiateBody, reauthPhrase } from "./ide-auth";
+import {
+  MIN_APP_SECRET_LENGTH, REAUTH_APPS, appShowingSecret, fromThisSite, hasAppSecret, parseInitiateBody, reauthPhrase,
+} from "./ide-auth";
 
 const body = (reauth: unknown) => parseInitiateBody(JSON.stringify({ reauth }));
 const SECRET = "f".repeat(16) + "0123456789abcdef".repeat(3);
@@ -129,6 +131,16 @@ test("with the app's variable unset, empty or too short, nothing counts as its s
   withSecret(short, () => assert.equal(hasAppSecret(request(`Bearer ${short}`), "flux"), false));
   const exact = "e".repeat(MIN_APP_SECRET_LENGTH);
   withSecret(exact, () => assert.equal(hasAppSecret(request(`Bearer ${exact}`), "flux"), true, "32 characters is enough"));
+});
+
+test("a request's app is the one whose secret it shows: none for a missing or wrong secret", () => {
+  withSecret(SECRET, () => {
+    assert.equal(appShowingSecret(request(`Bearer ${SECRET}`)), "flux");
+    for (const authorization of [undefined, "", `Bearer ${SECRET.slice(1)}`, `Basic ${SECRET}`, "Bearer flux"]) {
+      assert.equal(appShowingSecret(request(authorization)), null, String(authorization));
+    }
+  });
+  withSecret(undefined, () => assert.equal(appShowingSecret(request(`Bearer ${SECRET}`)), null, "not while it is unset"));
 });
 
 test("browser requests count as this site's only when the Origin matches the Host", () => {

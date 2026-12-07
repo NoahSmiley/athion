@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MIN_APP_SECRET_LENGTH, REAUTH_APPS, appShowingSecret, fromThisSite, hasAppSecret, parseInitiateBody, reauthPhrase,
+  MIN_APP_SECRET_LENGTH, REAUTH_APPS, appShowingSecret, fromThisSite, hasAppSecret, ideAppName, parseInitiateBody, reauthPhrase,
 } from "./ide-auth";
 
 const body = (reauth: unknown) => parseInitiateBody(JSON.stringify({ reauth }));
@@ -131,6 +131,13 @@ test("with the app's variable unset, empty or too short, nothing counts as its s
   withSecret(short, () => assert.equal(hasAppSecret(request(`Bearer ${short}`), "flux"), false));
   const exact = "e".repeat(MIN_APP_SECRET_LENGTH);
   withSecret(exact, () => assert.equal(hasAppSecret(request(`Bearer ${exact}`), "flux"), true, "32 characters is enough"));
+});
+
+test("IDE_APPS lookups take only its own names: an id a request gives is never an inherited one", () => {
+  assert.equal(ideAppName("flux"), "Flux");
+  for (const app of ["toString", "__proto__", "constructor", "hasOwnProperty", "valueOf", "Flux", "", ["flux"], undefined, null, 1]) {
+    assert.equal(ideAppName(app), null, String(app));
+  }
 });
 
 test("a request's app is the one whose secret it shows: none for a missing or wrong secret", () => {

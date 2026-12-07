@@ -386,6 +386,24 @@ describe("re-auth codes", { skip }, () => {
     assert.equal((await row(plain)).reauthenticated_at, null);
   });
 
+  test("the sign-in page names no app but its own: an inherited name in ?app= reads as an Athion app", async () => {
+    const code = (await initiate()).body.code;
+    const said = (html: string) => /<p class="muted">([^<]*)<\/p>/.exec(visible(html).replace(/&#x27;/g, "'"))?.[1];
+    for (const who of [{}, { cookie: member.cookie }]) {
+      const flux = await call(`/auth/ide-login?code=${code}&app=flux`, who);
+      assert.equal(flux.status, 200);
+      assert.match(said(flux.text) ?? "", /^Flux (wants to sign you in|will sign you in)/);
+      for (const app of ["toString", "__proto__", "constructor", "hasOwnProperty", "valueOf", "flux&app=flux"]) {
+        const page = await call(`/auth/ide-login?code=${code}&app=${app}`, who);
+        assert.equal(page.status, 200, `?app=${app}`);
+        assert.match(said(page.text) ?? "", /^an Athion app (wants to sign you in|will sign you in)/, `?app=${app}`);
+      }
+    }
+    const back = (html: string) => decodeURIComponent(/href="\/login\?redirect=([^"]+)"/.exec(html)?.[1] ?? "");
+    assert.equal(back((await call(`/auth/ide-login?code=${code}&app=__proto__`)).text), `/auth/ide-login?code=${code}`, "the way back doesn't carry it");
+    assert.equal(back((await call(`/auth/ide-login?code=${code}&app=flux`)).text), `/auth/ide-login?code=${code}&app=flux`);
+  });
+
   test("the database refuses reauthenticated_at on a plain code, half a re-auth code, and a user without the password check", async () => {
     const plain = (await initiate()).body.code;
     await assert.rejects(

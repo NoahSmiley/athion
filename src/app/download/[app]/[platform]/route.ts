@@ -23,11 +23,17 @@ const APPS: Record<string, { dir: string; fallback: Record<string, string> }> = 
 const PLATFORM: Record<string, string> = { mac: "darwin-aarch64", windows: "windows-x86_64" };
 const ROOT = process.env.RELEASES_DIR ?? "/opt/athion/releases";
 
+/** `table[key]` if the table has that entry itself: "toString" or "__proto__" from a URL is no app or platform. */
+function own<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 export async function GET(_req: Request, { params }: { params: Promise<{ app: string; platform: string }> }) {
   const { app, platform } = await params;
-  const a = APPS[app], key = PLATFORM[platform];
+  const a = own(APPS, app);
+  const key = own(PLATFORM, platform);
   if (!a || !key) return new NextResponse("Not found", { status: 404 });
-  let url = a.fallback[platform];
+  let url = own(a.fallback, platform);
   try {
     const latest = JSON.parse(await readFile(`${ROOT}/${a.dir}/latest.json`, "utf8"));
     url = latest.platforms?.[key]?.url ?? url;

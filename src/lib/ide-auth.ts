@@ -4,7 +4,15 @@ import { createHash, randomBytes, timingSafeEqual } from "crypto";
 export const CODE_TTL_MS = 10 * 60 * 1000;
 
 /** Apps that may ask to sign in. Only these names are shown on the approval page. */
-export const IDE_APPS: Record<string, string> = { flux: "Flux" };
+export const IDE_APPS: Readonly<Record<string, string>> = { flux: "Flux" };
+
+/**
+ * The name of an app that may ask to sign in, from an id a request gave (the page's ?app=).
+ * Only IDE_APPS's own entries count: "toString" or "__proto__" is no app.
+ */
+export function ideAppName(app: unknown): string | null {
+  return typeof app === "string" && Object.hasOwn(IDE_APPS, app) ? IDE_APPS[app] : null;
+}
 
 export const newSecret = () => randomBytes(32).toString("hex");
 

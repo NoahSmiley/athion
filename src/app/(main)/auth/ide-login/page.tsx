@@ -4,11 +4,12 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
-import { IDE_APPS, REAUTH_MAX_ATTEMPTS, isCode, reauthApp, reauthPhrase } from "@/lib/ide-auth";
+import { REAUTH_MAX_ATTEMPTS, ideAppName, isCode, reauthApp, reauthPhrase } from "@/lib/ide-auth";
 import { ApproveButton } from "./approve-button";
 import { ReauthForm } from "./reauth-form";
 
-type Search = { code?: string; app?: string };
+// Next hands over a repeated parameter as an array: each value is checked before use.
+type Search = { code?: string | string[]; app?: string | string[] };
 
 // The code's row, read once per request: the title and the page both need it.
 const findCode = cache(async (code: string) => {
@@ -74,7 +75,7 @@ export default async function IdeLoginPage({ searchParams }: { searchParams: Pro
     );
   }
 
-  const appName = (app && IDE_APPS[app]) || "an Athion app";
+  const appName = ideAppName(app) ?? "an Athion app";
 
   if (!valid || !open) {
     return (
@@ -87,7 +88,7 @@ export default async function IdeLoginPage({ searchParams }: { searchParams: Pro
 
   const user = await getCurrentUser();
   if (!user) {
-    const back = `/auth/ide-login?code=${valid}${app ? `&app=${encodeURIComponent(app)}` : ""}`;
+    const back = `/auth/ide-login?code=${valid}${typeof app === "string" && ideAppName(app) ? `&app=${encodeURIComponent(app)}` : ""}`;
     return (
       <>
         <h1>Sign in to continue</h1>

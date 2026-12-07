@@ -3,19 +3,14 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
-import { isCode } from "@/lib/ide-auth";
+import { fromThisSite, isCode } from "@/lib/ide-auth";
 
-/** POST { code }: the signed-in user approves an app's sign-in from the approval page. */
+/**
+ * POST { code }: the signed-in user approves an app's sign-in from the approval page.
+ * Re-auth codes are refused here: only the password check (../reauth) completes them.
+ */
 export async function POST(request: Request) {
-  // The session cookie is SameSite=Lax, so other sites can't post here with it; checking
-  // the origin as well keeps it that way if the cookie settings ever change. The origin is
-  // compared with the Host the browser sent (Caddy passes it through), not request.url:
-  // behind the proxy request.url is always localhost:3000.
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("host");
-  if (origin && new URL(origin).host !== host) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
@@ -26,9 +21,27 @@ export async function POST(request: Request) {
   const approved = await db
     .update(ideAuthCodes)
     .set({ userId: user.id })
-    .where(and(eq(ideAuthCodes.code, code), gt(ideAuthCodes.expiresAt, new Date()), isNull(ideAuthCodes.userId)))
+    .where(
+      and(
+        eq(ideAuthCodes.code, code),
+        gt(ideAuthCodes.expiresAt, new Date()),
+        isNull(ideAuthCodes.userId),
+        isNull(ideAuthCodes.reauthAction),
+      ),
+    )
     .returning({ id: ideAuthCodes.id });
   if (approved.length === 0) {
+    const [row] = await db
+      .select({ reauthAction: ideAuthCodes.reauthAction })
+      .from(ideAuthCodes)
+      .where(eq(ideAuthCodes.code, code))
+      .limit(1);
+    if (row && row.reauthAction !== null) {
+      return NextResponse.json(
+        { error: "This needs your password. Reload the page to enter it.", reason: "password_required" },
+        { status: 403 },
+      );
+    }
     return NextResponse.json({ error: "This sign-in link has expired or was already used." }, { status: 410 });
   }
   return NextResponse.json({ ok: true });

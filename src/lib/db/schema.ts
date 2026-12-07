@@ -1,4 +1,5 @@
-import { bigserial, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { bigserial, check, integer, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -103,13 +104,27 @@ export const primeTelemetry = pgTable("prime_telemetry", {
 // starts a code, the user approves it here, and the app polls for a short-lived
 // token it can only use to read who signed in. The table predates this schema
 // file's cleanup, so its columns follow the original migration.
-export const ideAuthCodes = pgTable("ide_auth_codes", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  code: text("code").notNull().unique(),
-  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
-  /** SHA-256 of the token handed to the app, set when the app collects it. */
-  token: text("token"),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  usedAt: timestamp("used_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+//
+// A re-auth code (drizzle/0017) is one the app started to have the person confirm
+// it's them before something sensitive: it can only be approved with the account's
+// password, never with one click.
+export const ideAuthCodes = pgTable(
+  "ide_auth_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: text("code").notNull().unique(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** SHA-256 of the token handed to the app, set when the app collects it. */
+    token: text("token"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Set on re-auth codes only: the app's phrase for what is being confirmed ("remove a computer"). */
+    reauthAction: text("reauth_action"),
+    /** Password checks made against this re-auth code; it stops working at REAUTH_MAX_ATTEMPTS. */
+    reauthAttempts: integer("reauth_attempts").notNull().default(0),
+    /** When the password check for this re-auth code passed. */
+    reauthenticatedAt: timestamp("reauthenticated_at", { withTimezone: true }),
+  },
+  (t) => [check("ide_auth_codes_reauth_check", sql`${t.reauthenticatedAt} is null or ${t.reauthAction} is not null`)],
+);

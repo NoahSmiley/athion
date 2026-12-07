@@ -2,6 +2,7 @@ import { OImg } from "@/components/oai/frame";
 import { ArrowOut } from "@/components/oai/icons";
 import { Field, Plot } from "@/components/plot/plot";
 import type { Action, ProductPage, ScreenCard } from "@/lib/pages";
+import { arrange, type Platform, type Shown } from "@/lib/platform";
 import { formatDate, type Project, type Update } from "@/lib/work";
 
 // openai.com/codex, block for block, with Athion's drawings where Codex has its
@@ -15,10 +16,14 @@ const introCol = "col-span-full toc-visible:@md:col-span-8 toc-visible:@md:col-s
 const btn = "transition duration-short ease-curve-a rounded-[2.5rem] text-nowrap min-h-8 flex items-center justify-center gap-[0.3em] text-cta focus:outline outline-offset-2 h-[2.5rem]";
 const primary = `${btn} bg-primary-100 text-secondary-100 px-5 hover:bg-primary-80 disabled:bg-primary-4 disabled:text-primary-60 focus:bg-primary-80 focus:outline-primary-12`;
 const secondary = `${btn} bg-primary-4 text-primary-100 px-5 hover:bg-primary-12 disabled:bg-primary-4 disabled:text-primary-60 focus:bg-primary-12 focus:outline-primary-12`;
+// The other platform's download beside the visitor's own: grey and underlined, like the Details links.
+const quiet = `${btn} text-primary-60 px-3 underline decoration-1 underline-offset-[0.25rem] hover:text-primary-100 focus:outline-primary-12`;
+const looks = { primary, secondary, quiet };
+const screens = { touch: " touch-only", "no-touch": " no-touch" }; // globals.css
 
-function Button({ a, kind, full }: { a: Action; kind: "primary" | "secondary"; full?: boolean }) {
+function Button({ a, kind, full, on }: { a: Action; kind: Shown["look"]; full?: boolean; on?: Shown["on"] }) {
   return (
-    <a className={`${kind === "primary" ? primary : secondary}${full ? " w-full" : ""}`} href={a.href} {...(a.external ? { target: "_blank", rel: "noreferrer" } : {})}>
+    <a className={`${looks[kind]}${full ? " w-full" : ""}${on ? screens[on] : ""}`} href={a.href} {...(a.external ? { target: "_blank", rel: "noreferrer" } : {})}>
       {a.label}
       {a.external && (
         <>
@@ -54,18 +59,19 @@ function Cropped({ c }: { c: ScreenCard }) {
   );
 }
 
-function Buttons({ actions, className = "" }: { actions: Action[]; className?: string }) {
+// Downloads come arranged for the visitor's platform (lib/platform.ts).
+function Buttons({ actions, platform, className = "" }: { actions: Action[]; platform: Platform | null; className?: string }) {
   return (
     <div className={`flex flex-row flex-wrap items-center justify-center gap-2 ${className}`}>
-      {actions.map((a, i) => (
-        <Button key={a.href + a.label} a={a} kind={i === 0 ? "primary" : "secondary"} />
+      {arrange(actions, platform).map((s) => (
+        <Button key={`${s.a.href} ${s.look}`} a={s.a} kind={s.look} on={s.on} />
       ))}
     </div>
   );
 }
 
 // The centred heading block every Codex section opens with.
-function Intro({ h, sub, actions, as = "h2" }: { h: string; sub?: string; actions?: Action[]; as?: "h1" | "h2" }) {
+function Intro({ h, sub, actions, platform = null, as = "h2" }: { h: string; sub?: string; actions?: Action[]; platform?: Platform | null; as?: "h1" | "h2" }) {
   const H = as;
   return (
     <div className={`${grid} multi-columns:px-0 max-w-container`}>
@@ -77,7 +83,7 @@ function Intro({ h, sub, actions, as = "h2" }: { h: string; sub?: string; action
               <p className="col-span-full text-primary-100 @md:col-span-8 @md:col-start-3 justify-self-center text-balance">{sub}</p>
             </div>
           )}
-          {actions && actions.length > 0 && <Buttons actions={actions} className="mt-8" />}
+          {actions && actions.length > 0 && <Buttons actions={actions} platform={platform} className="mt-8" />}
         </div>
       </div>
     </div>
@@ -94,7 +100,7 @@ function Section({ children, id }: { children: React.ReactNode; id?: string }) {
   );
 }
 
-export function ProductPageView({ page, project, updates }: { page: ProductPage; project: Project; updates: Update[] }) {
+export function ProductPageView({ page, project, updates, platform }: { page: ProductPage; project: Project; updates: Update[]; platform: Platform | null }) {
   return (
     <div className="flex min-w-0 flex-col gap-20 @md:gap-30 mt-10">
       {/* Hero: the field sits behind the heading and fades into the page. */}
@@ -102,7 +108,7 @@ export function ProductPageView({ page, project, updates }: { page: ProductPage;
         <Field kind={page.field} className="product-field" focus={[0.5, 0.36, 0.5]} />
         <div className="@container w-full max-w-container">
           <div className="relative w-full">
-            <Intro as="h1" h={page.title} sub={page.sub} actions={page.actions} />
+            <Intro as="h1" h={page.title} sub={page.sub} actions={page.actions} platform={platform} />
             <figure className={`${grid} max-w-container product-runs-figure`}>
               <figcaption className="col-span-full @md:col-span-6 @md:col-start-4 mb-6 text-center text-p1 text-pretty text-primary-60 @md:mb-8">{page.runsOn.caption}</figcaption>
               <div className="product-runs col-span-full flex flex-wrap items-center justify-center gap-y-4">
@@ -215,7 +221,7 @@ export function ProductPageView({ page, project, updates }: { page: ProductPage;
           <div className="col-span-full @md:col-span-8 @md:col-start-3 relative flex flex-col px-4 py-30 @md:px-0 md:py-50">
             <h2 className="text-center text-h2">{page.close.title}</h2>
             <div className="pt-3 text-center text-balance text-primary-60">{page.close.sub}</div>
-            <Buttons actions={page.close.actions} className="pt-8" />
+            <Buttons actions={page.close.actions} platform={platform} className="pt-8" />
           </div>
         </div>
       </div>

@@ -4,9 +4,12 @@
 // closing band. Copy says what each thing does; numbers are real.
 import type { FieldKind } from "@/components/plot/fields";
 import type { FigId } from "@/components/plot/registry";
+import type { Platform } from "@/lib/platform";
 import type { Media } from "@/lib/work";
 
-export type Action = { label: string; href: string; external?: boolean };
+// platform: a desktop download. A visitor on that platform gets it as the one
+// button and the other platforms as quiet links (lib/platform.ts).
+export type Action = { label: string; href: string; external?: boolean; platform?: Platform };
 
 // A screenshot shown the way openai.com shows product UI in cards: one region at
 // about its real size, bleeding off the card's edges. scale = CSS px per source
@@ -143,8 +146,8 @@ export const pages: Record<string, ProductPage> = {
     title: "Talk it over in Flux",
     sub: "Group chat with voice rooms, screen sharing, and messages only the two of you can read.",
     actions: [
-      { label: "Download for Mac", href: "/download/flux/mac" },
-      { label: "Download for Windows", href: "/download/flux/windows" },
+      { label: "Download for Mac", href: "/download/flux/mac", platform: "mac" },
+      { label: "Download for Windows", href: "/download/flux/windows", platform: "windows" },
     ],
     runsOn: { caption: "Built for", names: ["Mac", "Windows"] },
     hero: "fluxapp",
@@ -184,8 +187,8 @@ export const pages: Record<string, ProductPage> = {
       title: "Get Flux",
       sub: "Sign in with your Athion account on Mac or Windows.",
       actions: [
-        { label: "Download for Mac", href: "/download/flux/mac" },
-        { label: "Download for Windows", href: "/download/flux/windows" },
+        { label: "Download for Mac", href: "/download/flux/mac", platform: "mac" },
+        { label: "Download for Windows", href: "/download/flux/windows", platform: "windows" },
       ],
     },
   },

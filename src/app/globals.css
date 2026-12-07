@@ -206,6 +206,11 @@ html:has(.plot-field) body { overflow-x: clip; }
 .product-shot { background: radial-gradient(90% 100% at 70% 0%, #2b2b2b 0%, #141414 45%, #070707 100%); }
 .product-panel { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 30px 80px rgba(0, 0, 0, 0.6); }
 .product-shot .product-panel img { position: absolute; max-width: none; padding: 0; object-fit: fill !important; }
+/* Downloads that depend on the screen (lib/platform.ts): Safari on an iPad sends
+   a Mac's User-Agent and no Mac has a touch screen, so on one the iPad gets
+   plain buttons in place of the quiet "Also for" link, like any tablet. */
+@media not all and (any-pointer: coarse) { .touch-only { display: none; } }
+@media (any-pointer: coarse) { .no-touch { display: none; } }
 
 /* Update posts (/updates/<slug>), in openai.com's post rhythm. */
 .post { display: flex; flex-direction: column; gap: 56px; padding: 0 24px 40px; }

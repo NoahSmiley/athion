@@ -44,6 +44,22 @@
 }
 .legacy-page button[type="submit"] { background: #fff !important; color: #000 !important; }
 .legacy-page button:disabled { opacity: 0.5; cursor: default; }
+/* The values above are the dark theme's tokens (primary-4 is white at 12% there). In light
+   mode the same tokens, as the header's pills use them: fields and plain buttons on
+   primary-4 with primary-100 text, the submit button on primary-100. */
+@media (prefers-color-scheme: light) {
+  :root:not(.dark) .legacy-page input, :root:not(.dark) .legacy-page textarea, :root:not(.dark) .legacy-page select {
+    background: var(--color-primary-4) !important; color: var(--color-primary-100) !important;
+  }
+  :root:not(.dark) .legacy-page input:focus, :root:not(.dark) .legacy-page textarea:focus, :root:not(.dark) .legacy-page select:focus {
+    outline-color: var(--color-primary-44);
+  }
+  :root:not(.dark) .legacy-page input::placeholder { color: var(--color-primary-44); }
+  :root:not(.dark) .legacy-page button { background: var(--color-primary-4); color: var(--color-primary-100); }
+  :root:not(.dark) .legacy-page button[type="submit"] {
+    background: var(--color-primary-100) !important; color: var(--color-secondary-100) !important;
+  }
+}
 .legacy-page p.muted[style] { font-size: 14px !important; line-height: 22px; }
 
 .admin-page { font-size: 15px; line-height: 22px; }

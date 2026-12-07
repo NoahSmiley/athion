@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
-import { IDE_APPS, REAUTH_MAX_ATTEMPTS, isCode } from "@/lib/ide-auth";
+import { IDE_APPS, REAUTH_MAX_ATTEMPTS, isCode, reauthApp, reauthPhrase } from "@/lib/ide-auth";
 import { ApproveButton } from "./approve-button";
 import { ReauthForm } from "./reauth-form";
 
@@ -16,6 +16,7 @@ const findCode = cache(async (code: string) => {
     .select({
       userId: ideAuthCodes.userId,
       expiresAt: ideAuthCodes.expiresAt,
+      reauthApp: ideAuthCodes.reauthApp,
       reauthAction: ideAuthCodes.reauthAction,
       reauthAttempts: ideAuthCodes.reauthAttempts,
     })
@@ -28,21 +29,23 @@ const findCode = cache(async (code: string) => {
 export async function generateMetadata({ searchParams }: { searchParams: Promise<Search> }): Promise<Metadata> {
   const { code } = await searchParams;
   const row = isCode(code) ? await findCode(code) : null;
-  return { title: row?.reauthAction ? "Confirm it's you" : "Sign in", robots: { index: false } };
+  return { title: row?.reauthApp ? "Confirm it's you" : "Sign in", robots: { index: false } };
 }
 
 export default async function IdeLoginPage({ searchParams }: { searchParams: Promise<Search> }) {
   const { code, app } = await searchParams;
-  const appName = (app && IDE_APPS[app]) || "an Athion app";
   const valid = isCode(code) ? code : null;
   const row = valid ? await findCode(valid) : null;
   const open = !!row && !row.userId && row.expiresAt > new Date();
 
   // A re-auth code: the app wants the person to confirm it's them before something
-  // sensitive, so it takes the account's password, never one click.
-  if (valid && row && row.reauthAction !== null) {
+  // sensitive, so it takes the account's password, never one click. Which app and what for
+  // come from Athion's own list, by what the code stored: never from the link.
+  if (valid && row && row.reauthApp !== null) {
+    const appName = reauthApp(row.reauthApp)?.name ?? "the app";
+    const phrase = reauthPhrase(row.reauthApp, row.reauthAction);
     const dead = open && row.reauthAttempts >= REAUTH_MAX_ATTEMPTS;
-    if (!open || dead) {
+    if (!open || dead || !phrase) {
       return (
         <>
           <h1>{dead ? "Too many tries" : "Link expired"}</h1>
@@ -55,14 +58,12 @@ export default async function IdeLoginPage({ searchParams }: { searchParams: Pro
         </>
       );
     }
-    const action = row.reauthAction;
     const user = await getCurrentUser();
     return (
       <>
         <h1>Confirm it&apos;s you</h1>
         <p className="muted">
-          {appName.charAt(0).toUpperCase() + appName.slice(1)} wants to confirm it&apos;s you to {action}
-          {/[.!?]$/.test(action) ? "" : "."}
+          {appName} wants to confirm it&apos;s you to {phrase}.
         </p>
         <ReauthForm
           code={valid}
@@ -72,6 +73,8 @@ export default async function IdeLoginPage({ searchParams }: { searchParams: Pro
       </>
     );
   }
+
+  const appName = (app && IDE_APPS[app]) || "an Athion app";
 
   if (!valid || !open) {
     return (

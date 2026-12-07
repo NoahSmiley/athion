@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "crypto";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 
 /** How long a sign-in code stays usable, and how long the app's token lives after that. */
 export const CODE_TTL_MS = 10 * 60 * 1000;
@@ -16,24 +16,77 @@ export const isCode = (value: unknown): value is string => typeof value === "str
 /** Password checks a re-auth code allows; when they're used up without a match, the code is dead. */
 export const REAUTH_MAX_ATTEMPTS = 5;
 
-/** The longest phrase an app may give for what the person is confirming, in characters. */
-export const REAUTH_ACTION_MAX = 80;
+/**
+ * Apps that may ask a member to confirm it's them (re-auth codes), and what for. Only the
+ * app's server can start one: it shows the app's secret, which Athion reads from `secretEnv`.
+ * The approval page takes the app's name and the action's words from here, never from the
+ * request or the link: "Flux wants to confirm it's you to remove a computer."
+ */
+export const REAUTH_APPS: Readonly<Record<string, ReauthApp>> = {
+  flux: {
+    name: "Flux",
+    secretEnv: "IDE_APP_SECRET_FLUX",
+    actions: {
+      setup: "set up your encryption key",
+      "start-over": "start over with a new encryption key",
+      remove: "remove a computer",
+    },
+  },
+};
 
-// Control characters, invisible formatting (bidi overrides, zero-width marks), lone
-// surrogates and line separators. None belong in a one-line phrase, and some could make
-// the approval page read differently from what was stored.
-const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+export type ReauthApp = { name: string; secretEnv: string; actions: Readonly<Record<string, string>> };
 
-export type InitiateBody = { ok: true; reauthAction: string | null } | { ok: false; error: string };
+/** What a re-auth code is for: an app and one of its actions, both ids in REAUTH_APPS. */
+export type Reauth = { app: string; action: string };
+
+/** An app's entry in REAUTH_APPS. Only its own entries count: "__proto__" or "toString" is no app. */
+export function reauthApp(app: unknown): ReauthApp | null {
+  return typeof app === "string" && Object.hasOwn(REAUTH_APPS, app) ? REAUTH_APPS[app] : null;
+}
+
+/** The words for one of an app's actions, or null if REAUTH_APPS doesn't list it. */
+export function reauthPhrase(app: unknown, action: unknown): string | null {
+  const entry = reauthApp(app);
+  return entry && typeof action === "string" && Object.hasOwn(entry.actions, action) ? entry.actions[action] : null;
+}
+
+/** An app secret shorter than this counts as not set (openssl rand -hex 32 makes 64 characters). */
+export const MIN_APP_SECRET_LENGTH = 32;
+
+const warnedShort = new Set<string>();
+
+/**
+ * Whether a request carries `app`'s secret, as `Authorization: Bearer <secret>`. Never when
+ * the app's environment variable is unset or shorter than MIN_APP_SECRET_LENGTH. The two are
+ * compared as SHA-256 digests in constant time, so neither the secret nor its length shows.
+ */
+export function hasAppSecret(request: Request, app: string): boolean {
+  const entry = reauthApp(app);
+  if (!entry) return false;
+  const secret = process.env[entry.secretEnv] ?? "";
+  if (secret.length < MIN_APP_SECRET_LENGTH) {
+    if (secret && !warnedShort.has(entry.secretEnv)) {
+      warnedShort.add(entry.secretEnv);
+      console.error(`${entry.secretEnv} is shorter than ${MIN_APP_SECRET_LENGTH} characters, so ${entry.name} can't start re-auth codes`);
+    }
+    return false;
+  }
+  const shown = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!shown) return false;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(shown), digest(secret));
+}
+
+export type InitiateBody = { ok: true; reauth: Reauth | null } | { ok: false; error: string };
 
 /**
  * The body of POST /api/auth/ide/initiate. None (or one without `reauth`) starts a sign-in,
- * as before. {"reauth": {"action": "<phrase>"}} starts a re-auth code: the approval page
- * names the action and asks for the account's password. The phrase is plain text, trimmed,
- * at most REAUTH_ACTION_MAX characters, with no control characters anywhere in it.
+ * as before. {"reauth": {"app": "<id>", "action": "<id>"}} starts a re-auth code for one of
+ * the app's actions in REAUTH_APPS (the route also wants the app's secret). Anything else is
+ * refused: an app names an action from the list, and Athion has the words for it.
  */
 export function parseInitiateBody(raw: string): InitiateBody {
-  if (!raw.trim()) return { ok: true, reauthAction: null };
+  if (!raw.trim()) return { ok: true, reauth: null };
   if (raw.length > 4096) return { ok: false, error: "The request body is too large." };
 
   let body: unknown;
@@ -47,19 +100,14 @@ export function parseInitiateBody(raw: string): InitiateBody {
   }
 
   const reauth = (body as { reauth?: unknown }).reauth;
-  if (reauth === undefined || reauth === null) return { ok: true, reauthAction: null };
+  if (reauth === undefined || reauth === null) return { ok: true, reauth: null };
   if (typeof reauth !== "object" || Array.isArray(reauth)) {
-    return { ok: false, error: "reauth must be an object with an action." };
+    return { ok: false, error: "reauth must be an object with an app and an action." };
   }
-  const action = (reauth as { action?: unknown }).action;
-  if (typeof action !== "string") return { ok: false, error: "reauth.action must be a string." };
-  if (UNSAFE_TEXT.test(action)) return { ok: false, error: "reauth.action can't contain control characters." };
-  const phrase = action.trim();
-  if (!phrase) return { ok: false, error: "reauth.action is empty." };
-  if ([...phrase].length > REAUTH_ACTION_MAX) {
-    return { ok: false, error: `reauth.action can be at most ${REAUTH_ACTION_MAX} characters.` };
-  }
-  return { ok: true, reauthAction: phrase };
+  const { app, action } = reauth as { app?: unknown; action?: unknown };
+  if (!reauthApp(app)) return { ok: false, error: "reauth.app isn't an app that can ask for this." };
+  if (reauthPhrase(app, action) === null) return { ok: false, error: "reauth.action isn't one of that app's actions." };
+  return { ok: true, reauth: { app: app as string, action: action as string } };
 }
 
 /**

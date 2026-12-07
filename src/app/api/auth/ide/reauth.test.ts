@@ -1,11 +1,13 @@
 // Re-auth codes end to end: a running Athion (next dev is fine) and the database it uses.
-// Both must be throwaway; the tests add members and codes and delete them afterwards.
+// Both must be throwaway; the tests add members and codes and delete them afterwards. The
+// server runs with IDE_APP_SECRET_FLUX set, and the tests are given the same value:
 //
 //   ATHION_TEST_URL=http://127.0.0.1:4850 \
 //   ATHION_TEST_DATABASE_URL=postgres://athion@127.0.0.1:4851/athion_test \
+//   ATHION_TEST_APP_SECRET=<the server's IDE_APP_SECRET_FLUX> \
 //   node --import tsx --test src/app/api/auth/ide/reauth.test.ts
 //
-// Skipped unless both are set, and refused unless the database is on this machine.
+// Skipped unless all three are set, and refused unless the database is on this machine.
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -15,10 +17,12 @@ import { hashPassword } from "../../../../lib/auth/password";
 
 const BASE = process.env.ATHION_TEST_URL ?? "";
 const DB_URL = process.env.ATHION_TEST_DATABASE_URL ?? "";
+/** Flux's secret, as the server under test has it in IDE_APP_SECRET_FLUX. */
+const APP_SECRET = process.env.ATHION_TEST_APP_SECRET ?? "";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const skip =
-  !BASE || !DB_URL
-    ? "set ATHION_TEST_URL and ATHION_TEST_DATABASE_URL to run"
+  !BASE || !DB_URL || !APP_SECRET
+    ? "set ATHION_TEST_URL, ATHION_TEST_DATABASE_URL and ATHION_TEST_APP_SECRET to run"
     : !LOCAL_HOSTS.has(new URL(DB_URL).hostname)
       ? "ATHION_TEST_DATABASE_URL must point at a database on this machine"
       : false;
@@ -79,14 +83,19 @@ describe("re-auth codes", { skip }, () => {
     return { id: rows[0].id, email, cookie: cookie.split(";")[0] };
   }
 
-  async function initiate(json?: unknown): Promise<Reply> {
-    const res = await call("/api/auth/ide/initiate", json === undefined ? { method: "POST" } : { json });
+  /** Starts a code; `authorization` is the header Flux's server would send. */
+  async function initiate(json?: unknown, authorization?: string): Promise<Reply> {
+    const headers = authorization === undefined ? undefined : { authorization };
+    const res = await call("/api/auth/ide/initiate", json === undefined ? { method: "POST", headers } : { json, headers });
     if (res.status === 200) codes.push(res.body.code);
     return res;
   }
 
-  async function reauthCode(action = "remove a computer"): Promise<string> {
-    const res = await initiate({ reauth: { action } });
+  const bearer = `Bearer ${APP_SECRET}`;
+
+  /** A re-auth code as Flux's server starts one: with its secret. */
+  async function reauthCode(action = "remove"): Promise<string> {
+    const res = await initiate({ reauth: { app: "flux", action } }, bearer);
     assert.equal(res.status, 200, res.text);
     return res.body.code;
   }
@@ -94,10 +103,12 @@ describe("re-auth codes", { skip }, () => {
   const row = async (code: string) =>
     (
       await db.query(
-        "select user_id, reauth_action, reauth_attempts, reauthenticated_at from ide_auth_codes where code = $1",
+        "select user_id, reauth_app, reauth_action, reauth_attempts, reauthenticated_at, used_at from ide_auth_codes where code = $1",
         [code],
       )
     ).rows[0];
+
+  const countCodes = async () => Number((await db.query("select count(*) from ide_auth_codes")).rows[0].count);
 
   const confirm = (code: string, password: string, who: { cookie?: string; email?: string; ip?: string }) =>
     call("/api/auth/ide/reauth", {
@@ -106,7 +117,9 @@ describe("re-auth codes", { skip }, () => {
       ip: who.ip,
     });
 
-  const poll = (code: string) => call("/api/auth/ide/poll", { json: { code } });
+  /** Polls as Flux's server does (with its secret), or as anyone else (`authorization: null`). */
+  const poll = (code: string, authorization: string | null = bearer) =>
+    call("/api/auth/ide/poll", { json: { code }, headers: authorization === null ? undefined : { authorization } });
 
   before(async () => {
     db = new pg.Pool({ connectionString: DB_URL });
@@ -121,17 +134,19 @@ describe("re-auth codes", { skip }, () => {
     await db.end();
   });
 
-  test("initiate with reauth stores the action, and the page names it and the account", async () => {
-    const res = await initiate({ reauth: { action: "  remove a computer  " } });
+  test("Flux's server starts a re-auth code with its secret; the code stores app and action, and the page names them", async () => {
+    const res = await initiate({ reauth: { app: "flux", action: "remove" } }, bearer);
     assert.equal(res.status, 200, res.text);
     assert.match(res.body.code, /^[0-9a-f]{64}$/);
     assert.ok(!Number.isNaN(Date.parse(res.body.expiresAt)));
-    assert.deepEqual(res.body.reauth, { action: "remove a computer" });
+    assert.deepEqual(res.body.reauth, { app: "flux", action: "remove" });
     assert.deepEqual(await row(res.body.code), {
       user_id: null,
-      reauth_action: "remove a computer",
+      reauth_app: "flux",
+      reauth_action: "remove",
       reauth_attempts: 0,
       reauthenticated_at: null,
+      used_at: null,
     });
 
     const page = await call(`/auth/ide-login?code=${res.body.code}&app=flux`, { cookie: member.cookie });
@@ -148,38 +163,59 @@ describe("re-auth codes", { skip }, () => {
     const plain = await initiate();
     assert.equal(plain.status, 200);
     assert.deepEqual(Object.keys(plain.body).sort(), ["code", "expiresAt"]);
-    assert.equal((await row(plain.body.code)).reauth_action, null);
+    assert.deepEqual(await row(plain.body.code), {
+      user_id: null,
+      reauth_app: null,
+      reauth_action: null,
+      reauth_attempts: 0,
+      reauthenticated_at: null,
+      used_at: null,
+    });
   });
 
-  test("the action is shown as text, never as HTML", async () => {
-    const code = await reauthCode("<img src=x onerror=alert(1)> & leave");
-    const page = await call(`/auth/ide-login?code=${code}&app=flux`, { cookie: member.cookie });
-    assert.ok(page.text.includes("&lt;img src=x onerror=alert(1)&gt; &amp; leave"), "escaped");
-    assert.ok(!page.text.includes("<img src=x"), "not markup");
+  test("the page takes the app and its words from Athion's list, whatever the link says", async () => {
+    const words = { setup: "set up your encryption key", "start-over": "start over with a new encryption key", remove: "remove a computer" };
+    for (const [action, phrase] of Object.entries(words)) {
+      const code = await reauthCode(action);
+      for (const app of ["&app=flux", "", "&app=evil", "&app=Totally%20Legit%20Bank", "&app=__proto__"]) {
+        const page = await call(`/auth/ide-login?code=${code}${app}`, { cookie: member.cookie });
+        assert.equal(page.status, 200, `${action} ${app}`);
+        const html = visible(page.text).replace(/&#x27;/g, "'");
+        assert.ok(html.includes(`Flux wants to confirm it's you to ${phrase}.`), `${action} ${app}`);
+        assert.ok(!/(evil|Legit Bank|an Athion app|__proto__) wants/i.test(html), `nothing from the link (${app})`);
+      }
+    }
   });
 
-  test("an action over 80 characters, or with control characters, is refused", async () => {
-    const before = Number((await db.query("select count(*) from ide_auth_codes")).rows[0].count);
+  test("only Flux's server starts one: no secret, a wrong one, another scheme, an unknown app or action, or a free phrase is refused, and nothing is stored", async () => {
+    const before = await countCodes();
+    const remove = { reauth: { app: "flux", action: "remove" } };
+    for (const authorization of [undefined, "", "Bearer", `Bearer ${APP_SECRET.slice(1)}`, `Bearer ${APP_SECRET}x`, `Basic ${APP_SECRET}`, APP_SECRET]) {
+      const res = await initiate(remove, authorization);
+      assert.equal(res.status, 401, String(authorization));
+      assert.equal(res.headers.get("www-authenticate"), "Bearer");
+      assert.equal(res.body.error, "Only the app's own server can ask for this.");
+      assert.ok(!("code" in res.body));
+    }
     for (const json of [
-      { reauth: { action: "a".repeat(81) } },
-      { reauth: { action: "remove\u0000 a computer" } },
-      { reauth: { action: "remove a computer\n" } },
-      { reauth: { action: "remove\ta computer" } },
-      { reauth: { action: "‮retupmoc a evomer" } },
-      { reauth: { action: "   " } },
+      { reauth: { action: "remove a computer" } },
+      { reauth: { app: "flux", action: "remove a computer" } },
+      { reauth: { app: "flux", action: "wire the money" } },
+      { reauth: { app: "flux", action: "__proto__" } },
+      { reauth: { app: "evil", action: "remove" } },
+      { reauth: { app: "toString", action: "remove" } },
+      { reauth: { app: "flux" } },
       { reauth: {} },
       { reauth: true },
     ]) {
-      const res = await initiate(json);
-      assert.equal(res.status, 400, JSON.stringify(json));
-      assert.equal(typeof res.body.error, "string");
+      for (const authorization of [bearer, undefined]) {
+        const res = await initiate(json, authorization);
+        assert.equal(res.status, 400, JSON.stringify(json));
+        assert.equal(typeof res.body.error, "string");
+      }
     }
-    assert.equal((await call("/api/auth/ide/initiate", { raw: "{not json" })).status, 400);
-    const after = Number((await db.query("select count(*) from ide_auth_codes")).rows[0].count);
-    assert.equal(after, before, "nothing was stored");
-
-    const longest = await initiate({ reauth: { action: "a".repeat(80) } });
-    assert.equal(longest.status, 200, "80 characters is fine");
+    assert.equal((await call("/api/auth/ide/initiate", { raw: "{not json", headers: { authorization: bearer } })).status, 400);
+    assert.equal(await countCodes(), before, "nothing was stored");
   });
 
   test("one click can't approve a re-auth code", async () => {
@@ -188,7 +224,7 @@ describe("re-auth codes", { skip }, () => {
     assert.equal(res.status, 403, res.text);
     assert.equal(res.body.reason, "password_required");
     assert.equal((await row(code)).user_id, null);
-    assert.deepEqual((await poll(code)).body, { status: "pending" });
+    assert.deepEqual((await poll(code)).body, { status: "pending", kind: "reauth" });
   });
 
   test("a wrong password is refused, and five wrong ones end the code", async () => {
@@ -207,14 +243,16 @@ describe("re-auth codes", { skip }, () => {
     assert.equal(right.body.reason, "too_many_attempts");
     assert.deepEqual(await row(code), {
       user_id: null,
-      reauth_action: "remove a computer",
+      reauth_app: "flux",
+      reauth_action: "remove",
       reauth_attempts: 5,
       reauthenticated_at: null,
+      used_at: null,
     });
 
     const polled = await poll(code);
     assert.equal(polled.status, 410);
-    assert.deepEqual(polled.body, { status: "expired", reason: "too_many_attempts" });
+    assert.deepEqual(polled.body, { status: "expired", reason: "too_many_attempts", kind: "reauth" });
     const page = await call(`/auth/ide-login?code=${code}&app=flux`, { cookie: member.cookie });
     assert.ok(page.text.includes("Too many tries"));
     assert.ok(!page.text.includes('type="password"'));
@@ -231,7 +269,7 @@ describe("re-auth codes", { skip }, () => {
   });
 
   test("the right password completes it, and only then does poll say reauthenticated", async () => {
-    const code = await reauthCode("start over with a new encryption key");
+    const code = await reauthCode("start-over");
     assert.equal((await confirm(code, "typo", { cookie: member.cookie })).status, 401);
 
     const res = await confirm(code, PASSWORD, { cookie: member.cookie });
@@ -244,7 +282,10 @@ describe("re-auth codes", { skip }, () => {
 
     const polled = await poll(code);
     assert.equal(polled.status, 200);
+    assert.deepEqual(Object.keys(polled.body).sort(), ["kind", "reauth", "reauthenticated", "reauthenticatedAt", "status", "token"]);
     assert.equal(polled.body.status, "complete");
+    assert.equal(polled.body.kind, "reauth");
+    assert.deepEqual(polled.body.reauth, { app: "flux", action: "start-over" });
     assert.match(polled.body.token, /^[0-9a-f]{64}$/);
     assert.equal(polled.body.reauthenticated, true);
     assert.equal(polled.body.reauthenticatedAt, stored.reauthenticated_at.toISOString());
@@ -252,10 +293,39 @@ describe("re-auth codes", { skip }, () => {
     const me = await call("/api/auth/ide/me", { headers: { authorization: `Bearer ${polled.body.token}` } });
     assert.deepEqual(me.body, { email: member.email, displayName: "Test a" });
 
-    assert.equal((await poll(code)).status, 410, "the token is handed out once");
+    const used = await poll(code);
+    assert.equal(used.status, 410, "the token is handed out once");
+    assert.deepEqual(used.body, { status: "expired", kind: "reauth" });
     const again = await confirm(code, PASSWORD, { cookie: member.cookie });
     assert.equal(again.status, 410);
     assert.equal(again.body.reason, "expired");
+  });
+
+  test("a re-auth code answers only to Flux's server: anyone else polling it gets nothing, and doesn't use it up", async () => {
+    const code = await reauthCode();
+    const others = [null, "", `Bearer ${APP_SECRET.slice(1)}`, `Basic ${APP_SECRET}`, APP_SECRET];
+    for (const authorization of others) {
+      const res = await poll(code, authorization);
+      assert.equal(res.status, 403, String(authorization));
+      assert.deepEqual(res.body, { status: "forbidden", kind: "reauth" });
+    }
+    assert.deepEqual((await poll(code)).body, { status: "pending", kind: "reauth" });
+
+    // Confirmed with the password, it still tells nobody else anything, and stays Flux's.
+    assert.equal((await confirm(code, PASSWORD, { cookie: member.cookie })).status, 200);
+    for (const authorization of others) {
+      const res = await poll(code, authorization);
+      assert.equal(res.status, 403, String(authorization));
+      assert.deepEqual(res.body, { status: "forbidden", kind: "reauth" });
+      assert.ok(!("token" in res.body));
+    }
+    const untouched = await row(code);
+    assert.equal(untouched.used_at, null, "not used up");
+    const theirs = await poll(code);
+    assert.equal(theirs.status, 200, theirs.text);
+    assert.equal(theirs.body.status, "complete");
+    assert.equal(theirs.body.reauthenticated, true);
+    assert.deepEqual((await poll(code, null)).body, { status: "forbidden", kind: "reauth" }, "still nothing for others");
   });
 
   test("signed out, email and password together confirm it, without signing the browser in", async () => {
@@ -283,17 +353,30 @@ describe("re-auth codes", { skip }, () => {
 
     const approved = await call("/api/auth/ide/approve", { json: { code: plain }, cookie: member.cookie });
     assert.equal(approved.status, 200, approved.text);
-    const polled = await poll(plain);
+    const polled = await poll(plain, null);
     assert.equal(polled.body.status, "complete");
     assert.deepEqual(Object.keys(polled.body).sort(), ["status", "token"]);
     assert.equal((await row(plain)).reauthenticated_at, null);
   });
 
-  test("the database refuses reauthenticated_at on a plain code", async () => {
+  test("the database refuses reauthenticated_at on a plain code, half a re-auth code, and a user without the password check", async () => {
     const plain = (await initiate()).body.code;
     await assert.rejects(
       db.query("update ide_auth_codes set reauthenticated_at = now() where code = $1", [plain]),
       /ide_auth_codes_reauth_check/,
+    );
+    await assert.rejects(
+      db.query("update ide_auth_codes set reauth_app = 'flux' where code = $1", [plain]),
+      /ide_auth_codes_reauth_check/,
+    );
+    const code = await reauthCode();
+    await assert.rejects(
+      db.query("update ide_auth_codes set reauth_action = null where code = $1", [code]),
+      /ide_auth_codes_reauth_check/,
+    );
+    await assert.rejects(
+      db.query("update ide_auth_codes set user_id = $2 where code = $1", [code, member.id]),
+      /ide_auth_codes_reauth_user_check/,
     );
   });
 

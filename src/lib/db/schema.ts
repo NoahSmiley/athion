@@ -119,12 +119,25 @@ export const ideAuthCodes = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    /** Set on re-auth codes only: the app's phrase for what is being confirmed ("remove a computer"). */
+    /** Set on re-auth codes only: the app that asked, an id in REAUTH_APPS (lib/ide-auth.ts). */
+    reauthApp: text("reauth_app"),
+    /** Set on re-auth codes only: what is being confirmed, one of that app's action ids ("remove"). */
     reauthAction: text("reauth_action"),
     /** Password checks made against this re-auth code; it stops working at REAUTH_MAX_ATTEMPTS. */
     reauthAttempts: integer("reauth_attempts").notNull().default(0),
     /** When the password check for this re-auth code passed. */
     reauthenticatedAt: timestamp("reauthenticated_at", { withTimezone: true }),
   },
-  (t) => [check("ide_auth_codes_reauth_check", sql`${t.reauthenticatedAt} is null or ${t.reauthAction} is not null`)],
+  (t) => [
+    // A re-auth code has both an app and an action; only a re-auth code is ever reauthenticated.
+    check(
+      "ide_auth_codes_reauth_check",
+      sql`(${t.reauthApp} is null) = (${t.reauthAction} is null) and (${t.reauthenticatedAt} is null or ${t.reauthApp} is not null)`,
+    ),
+    // A re-auth code gets its user only from the password check, together with the time it passed.
+    check(
+      "ide_auth_codes_reauth_user_check",
+      sql`${t.reauthApp} is null or (${t.userId} is null) = (${t.reauthenticatedAt} is null)`,
+    ),
+  ],
 );

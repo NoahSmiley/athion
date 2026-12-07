@@ -1,64 +1,134 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { REAUTH_ACTION_MAX, fromThisSite, parseInitiateBody } from "./ide-auth";
+import { MIN_APP_SECRET_LENGTH, REAUTH_APPS, fromThisSite, hasAppSecret, parseInitiateBody, reauthPhrase } from "./ide-auth";
 
-const reauth = (action: unknown) => parseInitiateBody(JSON.stringify({ reauth: { action } }));
+const body = (reauth: unknown) => parseInitiateBody(JSON.stringify({ reauth }));
+const SECRET = "f".repeat(16) + "0123456789abcdef".repeat(3);
 
-test("no body, or one without reauth, starts a plain sign-in code as before", () => {
-  for (const raw of ["", "  \n", "{}", '{"reauth": null}', '{"other": 1}']) {
-    assert.deepEqual(parseInitiateBody(raw), { ok: true, reauthAction: null }, raw);
+/** A request with these headers, and IDE_APP_SECRET_FLUX set to `secret` (deleted for undefined) meanwhile. */
+function withSecret<T>(secret: string | undefined, run: () => T): T {
+  const before = process.env.IDE_APP_SECRET_FLUX;
+  if (secret === undefined) delete process.env.IDE_APP_SECRET_FLUX;
+  else process.env.IDE_APP_SECRET_FLUX = secret;
+  try {
+    return run();
+  } finally {
+    if (before === undefined) delete process.env.IDE_APP_SECRET_FLUX;
+    else process.env.IDE_APP_SECRET_FLUX = before;
   }
-});
+}
+const request = (authorization?: string) =>
+  ({ headers: new Headers(authorization === undefined ? {} : { authorization }) }) as Request;
 
-test("a reauth body keeps its action, trimmed", () => {
-  assert.deepEqual(reauth("  remove a computer "), { ok: true, reauthAction: "remove a computer" });
-  assert.deepEqual(reauth("start over with a new encryption key"), {
-    ok: true,
-    reauthAction: "start over with a new encryption key",
+test("Flux's entry: its name, the variable with its secret, and the words for each action", () => {
+  assert.deepEqual(REAUTH_APPS, {
+    flux: {
+      name: "Flux",
+      secretEnv: "IDE_APP_SECRET_FLUX",
+      actions: {
+        setup: "set up your encryption key",
+        "start-over": "start over with a new encryption key",
+        remove: "remove a computer",
+      },
+    },
   });
 });
 
-test("an action over 80 characters is refused; 80 is fine, counted in characters", () => {
-  assert.equal(REAUTH_ACTION_MAX, 80);
-  assert.deepEqual(reauth("a".repeat(80)), { ok: true, reauthAction: "a".repeat(80) });
-  assert.equal(reauth("a".repeat(81)).ok, false);
-  assert.equal(reauth(` ${"a".repeat(80)} `).ok, true, "measured after trimming");
-  // Characters outside the BMP are two UTF-16 units each but one character.
-  assert.equal(reauth("\u{1D400}".repeat(80)).ok, true);
-  assert.equal(reauth("\u{1D400}".repeat(81)).ok, false);
+test("no body, or one without reauth, starts a plain sign-in code as before", () => {
+  for (const raw of ["", "  \n", "{}", '{"reauth": null}', '{"other": 1}']) {
+    assert.deepEqual(parseInitiateBody(raw), { ok: true, reauth: null }, raw);
+  }
 });
 
-test("control characters and invisible formatting are refused anywhere in the action", () => {
-  const bad = [
-    "remove\u0000 a computer",
-    "remove a computer\n",
-    "\tremove a computer",
-    "remove a computer\u0007",
-    "remove a\u007Fcomputer",
-    "remove a\u0085computer",
-    "‮retupmoc a evomer",
-    "remove​ a computer",
-    "remove a computer",
-    "remove \uD800 a computer",
-  ];
-  for (const action of bad) assert.equal(reauth(action).ok, false, JSON.stringify(action));
+test("a reauth body names an app and one of its actions, by id", () => {
+  for (const action of ["setup", "start-over", "remove"]) {
+    assert.deepEqual(body({ app: "flux", action }), { ok: true, reauth: { app: "flux", action } });
+  }
+});
+
+test("there are no free phrases: an action must be one of the app's ids, exactly", () => {
+  for (const reauth of [
+    { action: "remove a computer" },
+    { app: "flux", action: "remove a computer" },
+    { app: "flux", action: "Remove" },
+    { app: "flux", action: " remove" },
+    { app: "flux", action: "remove " },
+    { app: "flux", action: "wire the money" },
+    { app: "flux", action: "" },
+    { app: "flux" },
+    { app: "flux", action: ["remove"] },
+    { app: "flux", action: 1 },
+  ]) {
+    assert.equal(body(reauth).ok, false, JSON.stringify(reauth));
+  }
+});
+
+test("only apps on the list, and only their own entries: inherited names are no app or action", () => {
+  for (const app of ["evil", "Flux", "", "__proto__", "constructor", "toString", "hasOwnProperty", null, 5, { flux: true }]) {
+    assert.equal(body({ app, action: "remove" }).ok, false, JSON.stringify(app));
+  }
+  for (const action of ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty"]) {
+    assert.equal(body({ app: "flux", action }).ok, false, action);
+    assert.equal(reauthPhrase("flux", action), null, action);
+  }
+  assert.equal(reauthPhrase("flux", "remove"), "remove a computer");
+  assert.equal(reauthPhrase("__proto__", "remove"), null);
 });
 
 test("malformed bodies are refused", () => {
   for (const raw of [
     "not json",
     "[]",
-    '"remove a computer"',
+    '"remove"',
     "null",
     '{"reauth": true}',
     '{"reauth": []}',
     '{"reauth": {}}',
-    '{"reauth": {"action": 5}}',
-    '{"reauth": {"action": "   "}}',
-    JSON.stringify({ reauth: { action: "x" }, pad: "y".repeat(5000) }),
+    '{"reauth": "remove"}',
+    JSON.stringify({ reauth: { app: "flux", action: "remove" }, pad: "y".repeat(5000) }),
   ]) {
     assert.equal(parseInitiateBody(raw).ok, false, raw.slice(0, 40));
   }
+});
+
+test("an app's secret counts only as the whole Bearer credential, and only when it is set and long enough", () => {
+  assert.equal(MIN_APP_SECRET_LENGTH, 32);
+  assert.equal(SECRET.length, 64);
+  withSecret(SECRET, () => {
+    assert.equal(hasAppSecret(request(`Bearer ${SECRET}`), "flux"), true);
+    assert.equal(hasAppSecret(request(`bearer ${SECRET}`), "flux"), true, "the scheme is case-insensitive");
+    assert.equal(hasAppSecret(request(`Bearer  ${SECRET} `), "flux"), true);
+    for (const authorization of [
+      undefined,
+      "",
+      "Bearer",
+      "Bearer ",
+      SECRET,
+      `Basic ${SECRET}`,
+      `Bearer ${SECRET.slice(0, -1)}`,
+      `Bearer ${SECRET}0`,
+      `Bearer ${SECRET.toUpperCase()}`,
+      `Bearer ${SECRET} ${SECRET}`,
+      `Bearer x${SECRET}`,
+    ]) {
+      assert.equal(hasAppSecret(request(authorization), "flux"), false, String(authorization));
+    }
+    assert.equal(hasAppSecret(request(`Bearer ${SECRET}`), "evil"), false, "no other app has it");
+    assert.equal(hasAppSecret(request(`Bearer ${SECRET}`), "__proto__"), false);
+  });
+});
+
+test("with the app's variable unset, empty or too short, nothing counts as its secret", () => {
+  const short = "s".repeat(MIN_APP_SECRET_LENGTH - 1);
+  withSecret(undefined, () => {
+    assert.equal(hasAppSecret(request("Bearer "), "flux"), false);
+    assert.equal(hasAppSecret(request("Bearer undefined"), "flux"), false);
+    assert.equal(hasAppSecret(request(`Bearer ${SECRET}`), "flux"), false);
+  });
+  withSecret("", () => assert.equal(hasAppSecret(request("Bearer "), "flux"), false));
+  withSecret(short, () => assert.equal(hasAppSecret(request(`Bearer ${short}`), "flux"), false));
+  const exact = "e".repeat(MIN_APP_SECRET_LENGTH);
+  withSecret(exact, () => assert.equal(hasAppSecret(request(`Bearer ${exact}`), "flux"), true, "32 characters is enough"));
 });
 
 test("browser requests count as this site's only when the Origin matches the Host", () => {

@@ -5,9 +5,7 @@ import { users } from "@/lib/db/schema";
 import { verifyPassword } from "@/lib/auth/password";
 import { signToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
-import { checkRateLimit, clientIp } from "@/lib/rate-limit";
-
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+import { checkPasswordAttempt } from "@/lib/rate-limit";
 
 function tooManyAttempts(retryAfterMs: number) {
   return NextResponse.json(
@@ -28,11 +26,8 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-    const ipLimit = checkRateLimit(`login:ip:${clientIp(request)}`, 10, LOGIN_WINDOW_MS);
-    const accountLimit = checkRateLimit(`login:account:${normalizedEmail}`, 25, LOGIN_WINDOW_MS);
-    if (!ipLimit.ok || !accountLimit.ok) {
-      return tooManyAttempts(Math.max(ipLimit.retryAfterMs, accountLimit.retryAfterMs));
-    }
+    const limit = checkPasswordAttempt(request, normalizedEmail);
+    if (!limit.ok) return tooManyAttempts(limit.retryAfterMs);
 
     const [user] = await db
       .select()

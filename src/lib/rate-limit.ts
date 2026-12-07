@@ -22,6 +22,17 @@ export function checkRateLimit(
   return { ok: true, remaining: maxRequests - b.count, retryAfterMs: 0 };
 }
 
+// Password guesses, wherever Athion asks for one (signing in, confirming it's you
+// for an app): at most 10 per address and 25 per account every 15 minutes, counted
+// together so one can't be used to get around the other.
+const PASSWORD_WINDOW_MS = 15 * 60 * 1000;
+
+export function checkPasswordAttempt(request: Request, email: string): { ok: boolean; retryAfterMs: number } {
+  const ip = checkRateLimit(`login:ip:${clientIp(request)}`, 10, PASSWORD_WINDOW_MS);
+  const account = checkRateLimit(`login:account:${email}`, 25, PASSWORD_WINDOW_MS);
+  return { ok: ip.ok && account.ok, retryAfterMs: Math.max(ip.retryAfterMs, account.retryAfterMs) };
+}
+
 // The client IP for a request. athion.me is served by Caddy directly (no CDN in
 // front since 2026-09-23); Caddy overwrites X-Forwarded-For with the address it
 // actually received the connection from, so its first entry can be trusted.

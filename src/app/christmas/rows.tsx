@@ -23,11 +23,13 @@ function save(key: string, value: unknown) {
   } catch {}
 }
 
-// "$449 at Amazon", "Used, $380 on eBay", "More on eBay".
+// "$449 at Amazon", "Case only, $124.95 at Amazon", "Used on Reverb", "More on eBay".
 function place(l: ListLink): string {
   if (l.kind === "search") return l.label ?? `More on ${l.store}`;
-  const at = l.store === "eBay" ? `on ${l.store}` : `at ${l.store}`;
-  return [l.label, l.price ? `${l.price} ${at}` : at.replace(/^(on|at) /, "")].filter(Boolean).join(", ");
+  const at = `${l.store === "eBay" ? "on" : "at"} ${l.store}`;
+  if (l.price) return [l.label, `${l.price} ${at}`].filter(Boolean).join(", ");
+  if (!l.label) return l.store;
+  return l.label.includes(l.store) ? l.label : `${l.label} ${at}`;
 }
 
 export function ListRows({ items, owner }: { items: ListItem[]; owner: boolean }) {

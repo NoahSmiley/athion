@@ -39,6 +39,7 @@ const STORES: Record<string, string> = {
   "kendallhoward.com": "Kendall Howard",
   "etsy.com": "Etsy",
   "tomford.com": "Tom Ford",
+  "tomfordbeauty.com": "Tom Ford",
   "nordstrom.com": "Nordstrom",
   "sephora.com": "Sephora",
   "reverb.com": "Reverb",

@@ -109,7 +109,7 @@ export function figPresent(): Fig {
     { from: pt(at(-40, 22, 0)), n: "bow", d: [-34, -26] },
     { from: pt([x1, LT - 8, z1 + 16]), n: "lid", d: [30, -22] },
     { from: pt([W, LB - 30, -D + 14]), n: "box", d: [34, 18] },
-    { from: pt([tx + 12, ty - 14, 0.8]), n: "tag", d: [34, 26] },
+    { from: pt([tx + 4, ty - 22, 0.8]), n: "tag", d: [10, 46] },
   ];
   return { lines, proj: ([x, y]) => [x, y], callouts };
 }

@@ -5,7 +5,8 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
   username: text("username").unique(),
-  passwordHash: text("password_hash").notNull(),
+  /** Null for an account the owner added, until its member chooses a password (lib/setup-codes.ts). */
+  passwordHash: text("password_hash"),
   displayName: text("display_name"),
   role: text("role").notNull().default("member"),
   invitedBy: uuid("invited_by").references((): AnyPgColumn => users.id),
@@ -34,8 +35,42 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * "reset": the emailed link. "first-password": a token an app keeps for a member who redeemed
+   * a setup code there; it chooses their first password, once, while the account has none.
+   */
+  purpose: text("purpose").notNull().default("reset"),
 });
 
+// One-time setup codes for members the owner adds (lib/setup-codes.ts). Only an HMAC of the
+// 12 digits is kept. One use, seven days; a member has at most one open code.
+export const setupCodes = pgTable(
+  "setup_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull().unique(),
+    issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    /** Where it was used: "flux", or "web" for athion.me. */
+    usedVia: text("used_via"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("setup_codes_used_check", sql`(${t.usedAt} is null) = (${t.usedVia} is null)`)],
+);
+
+// The Accounts page's activity: who added whom, made or revoked a code, used one, chose a
+// password, and when (lib/setup-codes.ts).
+export const memberEvents = pgTable("member_events", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+  kind: text("kind").notNull(),
+  detail: text("detail"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 
 // Per-user Jellyfin identity. One row per athion user that has used Athion Prime.

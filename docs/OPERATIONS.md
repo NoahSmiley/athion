@@ -8,6 +8,9 @@ This repository serves only:
 
 - the `athion.me` service index;
 - Athion account login, recovery, settings, and administrator-issued access codes;
+- members the founder adds (Admin > Accounts): an account with no password and a one-time
+  setup code that signs them in to Flux (redeemed by Flux's server with `IDE_APP_SECRET_FLUX`)
+  or at the door, where they choose a password (`src/lib/setup-codes.ts`, migration 0018);
 - the Prime authentication and media proxy APIs;
 - a small public status page; and
 - health checks.

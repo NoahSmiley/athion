@@ -1,0 +1,42 @@
+import { NextResponse } from "next/server";
+import { hasAppSecret } from "@/lib/ide-auth";
+import { REFUSALS, codesHeldOff, isHexDigest, redeemSetupCode } from "@/lib/setup-codes";
+
+/**
+ * POST { code, passwordToken? } from Flux's server, with Flux's app secret as `Authorization:
+ * Bearer <secret>`: a member typed their setup code into Flux. Spends it and answers with whose it
+ * was, `{ email, displayName, username, passwordToken }`, so Flux signs them in as Athion sign-in
+ * does. `passwordToken` is the SHA-256 (hex) of a token the app keeps; Athion keeps it if the
+ * account has no password, and it answers whether it did. With it the app can later have the
+ * member choose a password (lib/setup-codes.ts, chooseFirstPassword).
+ *
+ * Refused: 401 without the secret; 400 for a malformed body; otherwise lib/setup-codes.ts's
+ * REFUSALS, `{ error, reason }`, every one of which counts against the hour's failed tries.
+ */
+export async function POST(request: Request) {
+  if (!hasAppSecret(request, "flux")) {
+    return NextResponse.json(
+      { error: "Only the app's own server can redeem a code." },
+      { status: 401, headers: { "www-authenticate": "Bearer" } },
+    );
+  }
+  const body = await request.json().catch(() => null);
+  const passwordToken: unknown = body?.passwordToken ?? null;
+  if (passwordToken !== null && !isHexDigest(passwordToken)) {
+    return NextResponse.json({ error: "passwordToken must be a SHA-256 in hex." }, { status: 400 });
+  }
+
+  const result = await redeemSetupCode(body?.code, "flux", { passwordTokenHash: passwordToken });
+  if (!result.ok) {
+    const { status, error } = REFUSALS[result.reason];
+    const retry = result.reason === "busy" ? { "retry-after": String(Math.max(1, Math.ceil(codesHeldOff().retryAfterMs / 1000))) } : undefined;
+    return NextResponse.json({ error, reason: result.reason }, { status, headers: retry });
+  }
+  const { member, keptPasswordToken } = result;
+  return NextResponse.json({
+    email: member.email,
+    displayName: member.name,
+    username: member.username,
+    passwordToken: keptPasswordToken,
+  });
+}

@@ -1,24 +1,44 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { checkFirstPassword, chooseFirstPassword, takeFragmentToken, type Account } from "@/components/first-password";
 
 const input = { width: "100%", fontFamily: "inherit", fontSize: 13, padding: "6px 8px", marginTop: 4, boxSizing: "border-box" as const };
 const button = { fontFamily: "inherit", fontSize: 13, padding: "6px 12px", cursor: "pointer", marginTop: 4, alignSelf: "flex-start" as const };
 
-type Account = { name: string; email: string };
 type Outcome = { kind: "confirmed"; as: Account } | { kind: "closed"; message: string };
+
+/** A member who joined with a setup code and has no password yet: the app's token for choosing one (whose, once checked). */
+type First = { token: string; account: Account | null };
 
 const triesLeft = (n: number) => (n === 1 ? "You can try once more." : `You can try ${n} more times.`);
 
 // The password step for a re-auth code. Signed in, it asks for that account's password;
 // signed out, for the email and password together, so nobody types the password twice.
+// A member who joined with a setup code has none: their app opens this page with a token in
+// the fragment (#first=…), and they choose a password here instead. It is set with the token,
+// which signs the browser in, and then confirms the code through the same password check.
 export function ReauthForm({ code, appName, account }: { code: string; appName: string; account: Account | null }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [signedIn, setSignedIn] = useState<Account | null>(account);
+  const [first, setFirst] = useState<First | null>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+
+  // The fragment exists only in the browser: the page renders the usual form, and a token turns
+  // it into choosing a password straight away, back to the usual form if the token can't.
+  useEffect(() => {
+    const token = takeFragmentToken("first");
+    if (!token) return;
+    setFirst({ token, account: null });
+    void checkFirstPassword(token).then((r) => {
+      setFirst(r.ok ? { token, account: r.account } : null);
+      if (!r.ok && r.reason === "has_password") setError(r.error);
+    });
+  }, []);
 
   if (outcome?.kind === "confirmed") {
     return (
@@ -34,10 +54,26 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
     e.preventDefault();
     setBusy(true);
     setError(null);
+    if (first) {
+      const chosen = await chooseFirstPassword(first.token, password);
+      if (!chosen.ok) {
+        setBusy(false);
+        setError(chosen.error);
+        // Spent, or a password was chosen meanwhile: the usual form, which asks for it.
+        if (chosen.reason === "invalid" || chosen.reason === "has_password") {
+          setFirst(null);
+          setPassword("");
+        }
+        return;
+      }
+      setFirst(null);
+      setSignedIn(chosen.account);
+    }
+    // Signed in now if a password was just chosen: it is checked like anyone's.
     const res = await fetch("/api/auth/ide/reauth", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(account ? { code, password } : { code, email, password }),
+      body: JSON.stringify(signedIn || first ? { code, password } : { code, email, password }),
     }).catch(() => null);
     const body = await res?.json().catch(() => null);
     setBusy(false);
@@ -67,10 +103,17 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
 
   return (
     <>
-      {account && (
-        <p className="muted" style={{ marginTop: 16, fontSize: 12 }}>
-          Signed in as {account.name} ({account.email})
+      {first ? (
+        <p className="muted" style={{ marginTop: 16 }}>
+          Choose a password{first.account ? ` for ${first.account.email}` : ""}. Athion asks for it whenever you confirm it&apos;s
+          you.
         </p>
+      ) : (
+        signedIn && (
+          <p className="muted" style={{ marginTop: 16, fontSize: 12 }}>
+            Signed in as {signedIn.name} ({signedIn.email})
+          </p>
+        )
       )}
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
         {error && (
@@ -78,7 +121,8 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
             {error}
           </p>
         )}
-        {!account && (
+        {first?.account && <input type="email" autoComplete="username" value={first.account.email} readOnly hidden />}
+        {!signedIn && !first && (
           <div>
             <label className="muted" style={{ fontSize: 11 }} htmlFor="reauth-email">
               Email
@@ -104,8 +148,10 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
             ref={passwordRef}
             type="password"
             required
-            autoFocus={!!account}
-            autoComplete="current-password"
+            minLength={first ? 8 : undefined}
+            placeholder={first ? "At least 8 characters" : undefined}
+            autoFocus={!!signedIn || !!first}
+            autoComplete={first ? "new-password" : "current-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             style={input}
@@ -114,11 +160,13 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
         <button type="submit" disabled={busy} style={button}>
           {busy ? "Checking…" : "Confirm"}
         </button>
-        <p className="muted" style={{ margin: 0, fontSize: 11 }}>
-          <a href="/reset-password">Forgot password?</a>
-        </p>
+        {!first && (
+          <p className="muted" style={{ margin: 0, fontSize: 11 }}>
+            <a href="/reset-password">Forgot password?</a>
+          </p>
+        )}
       </form>
-      {account && (
+      {signedIn && !first && (
         <p className="muted" style={{ marginTop: 24 }}>
           Not you? Sign out from the menu above, then open the link again.
         </p>

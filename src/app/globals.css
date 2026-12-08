@@ -69,6 +69,34 @@
 .email-cell { overflow-wrap: anywhere; }
 .legacy-page:has(.admin-page) { max-width: 1040px; }
 
+/* Accounts: adding a member, the code shown once, each member's code, and the activity.
+   Lines take the text's own colour, so they read in both themes. */
+.add-member { margin-top: 32px; }
+.legacy-page .add-member h2 { margin-top: 0; }
+.add-member-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+.add-member-fields label { display: flex; flex-direction: column; gap: 6px; }
+.add-member-fields span { font-size: 13px; font-weight: 500; }
+.legacy-page .add-member-fields button { min-height: 44px; }
+.legacy-page .add-member input[aria-invalid="true"] { outline: 1px solid #e5484d; }
+@media (max-width: 767px) { .add-member-fields { grid-template-columns: 1fr; } }
+.legacy-page .admin-error { margin: 8px 0 0; color: #e5484d; font-size: 13px; }
+.legacy-page button.admin-link {
+  min-height: 0; padding: 0 !important; background: transparent !important; color: var(--color-primary-60, rgba(255, 255, 255, 0.6)) !important;
+  font-size: 13px !important; line-height: 20px; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px;
+}
+.legacy-page button.admin-link:hover { color: var(--color-primary-100, #fff) !important; }
+.setup-code { margin-top: 24px; padding: 20px 24px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
+.legacy-page .setup-code-who { margin: 0 0 4px; font-size: 13px; font-weight: 500; }
+.legacy-page .setup-code-digits { margin: 0 0 12px; font: 500 32px/40px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.legacy-page .setup-code-note { margin: 0 0 16px; font-size: 14px; }
+.setup-code-actions { display: flex; gap: 20px; align-items: center; }
+.code-cell { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.code-cell-actions { display: inline-flex; gap: 14px; }
+.admin-sub { font-size: 12px; }
+.admin-activity { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.legacy-page .admin-activity li { display: grid; grid-template-columns: 130px 1fr; gap: 12px; margin: 0; padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+@media (max-width: 767px) { .legacy-page .admin-activity li { grid-template-columns: 1fr; gap: 0; } }
+
 /* /status keeps its own compact layout */
 /* status.athion.me: the landing's black page, with the live figure. */
 html:has(.st), html:has(.st) body { background: #000; color-scheme: dark; }
@@ -117,7 +145,7 @@ html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
    doesn't use, and brighten a little when an invitation is accepted. */
 .door-art { position: absolute; inset: 0; z-index: -2; transition: opacity 0.8s, filter 1.8s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .door-art canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.door:has(.door-panel:is([data-mode="join"], [data-mode="welcome"])) .door-art { filter: brightness(1.35); }
+.door:has(.door-panel:is([data-mode="join"], [data-mode="claim"], [data-mode="welcome"])) .door-art { filter: brightness(1.35); }
 .door-hero-inner { display: flex; justify-content: flex-start; width: 100%; padding: calc(112px + env(safe-area-inset-top)) 24px calc(104px + env(safe-area-inset-bottom)); }
 .door-panel { display: flex; flex-direction: column; align-items: flex-start; width: 100%; max-width: 440px; text-align: left; animation: door-in 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both; }
 @keyframes door-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -182,7 +210,7 @@ html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
 @media (max-aspect-ratio: 3/4) {
   .door-hero { align-items: flex-start; }
   .door-hero-inner { padding-bottom: 0; }
-  .door:has(.door-panel:is([data-mode="join"], [data-mode="signin"])) .door-art { opacity: 0.35; }
+  .door:has(.door-panel:is([data-mode="join"], [data-mode="claim"], [data-mode="signin"])) .door-art { opacity: 0.35; }
 }
 @media (prefers-reduced-motion: reduce) {
   .door-panel, .door-code, .door-code[data-shake="true"]{ animation: none; }

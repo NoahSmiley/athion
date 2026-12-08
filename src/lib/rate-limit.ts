@@ -22,6 +22,19 @@ export function checkRateLimit(
   return { ok: true, remaining: maxRequests - b.count, retryAfterMs: 0 };
 }
 
+/** Whether `key` already has `maxRequests` in its current window, and how long until it ends. Counts nothing. */
+export function rateLimitReached(key: string, maxRequests: number): { reached: boolean; retryAfterMs: number } {
+  const b = buckets.get(key);
+  const now = Date.now();
+  if (!b || b.resetAt <= now || b.count < maxRequests) return { reached: false, retryAfterMs: 0 };
+  return { reached: true, retryAfterMs: b.resetAt - now };
+}
+
+/** Counts one for `key`, whatever its count; the window starts with the first. */
+export function countRateLimit(key: string, windowMs: number): void {
+  checkRateLimit(key, Number.POSITIVE_INFINITY, windowMs);
+}
+
 // Password guesses, wherever Athion asks for one (signing in, confirming it's you
 // for an app): at most 10 per address and 25 per account every 15 minutes, counted
 // together so one can't be used to get around the other.

@@ -6,11 +6,17 @@ import { SendArrow } from "@/components/oai/icons";
 // The front door: one panel that introduces Athion with a discreet way in for
 // people holding an invitation, opens an accepted invitation into the account
 // form, signs a member in, or greets a new member by number. The landing page,
-// /signup and /login all render it, so they are the same place.
+// /signup and /login all render it, so they are the same place. The same field
+// takes a setup code (12 digits, from the owner, for an account he made): its
+// member chooses a password and is signed in.
 
-export type DoorMode = "code" | "join" | "signin" | "welcome";
+export type DoorMode = "code" | "join" | "claim" | "signin" | "welcome";
 
 type Invite = { code: string; from: string | null; expiresAt: string };
+type Claim = { code: string; name: string | null; email: string };
+
+/** A setup code rather than an invitation: 12 digits, spaces and dashes aside (lib/setup-codes.ts). */
+const isSetupCode = (value: string) => /^\d{12}$/.test(value.replace(/[\s-]/g, ""));
 
 const NAMES: Record<string, string> = { "/volumes": "Volumes", "/prime": "Prime", "/flux": "Flux", "/homelab": "the homelab" };
 const PRIME_HOSTS = new Set(["prime.athion.me", "labs.athion.me"]);
@@ -54,6 +60,7 @@ export function Door({
   const [open, setOpen] = useState(initiallyOpen || !!initialCode);
   const [code, setCode] = useState(initialCode);
   const [invite, setInvite] = useState<Invite | null>(null);
+  const [claim, setClaim] = useState<Claim | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -77,6 +84,16 @@ export function Door({
     setBusy(true);
     setError("");
     try {
+      if (isSetupCode(c)) {
+        const r = await fetch("/api/auth/setup-code/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c }) });
+        const d = await r.json();
+        if (!r.ok) return fail(d.error ?? "That code isn't right.");
+        setClaim({ code: c, name: d.name, email: d.email });
+        setBusy(false);
+        setMode("claim");
+        window.dispatchEvent(new Event("athion:unlock"));
+        return;
+      }
       const r = await fetch("/api/auth/invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c }) });
       const d = await r.json();
       if (!r.ok) return fail(d.error ?? "That code isn't valid.");
@@ -111,9 +128,31 @@ export function Door({
   }, []);
 
   useEffect(() => {
-    if (mode === "join" || mode === "signin") firstRef.current?.focus({ preventScroll: true });
+    if (mode === "join" || mode === "claim" || mode === "signin") firstRef.current?.focus({ preventScroll: true });
     setError("");
   }, [mode]);
+
+  const choose = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!claim) return setMode("code");
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/api/auth/setup-code/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: claim.code, password }),
+      });
+      const d = await r.json();
+      if (!r.ok) return fail(d.error ?? "Couldn't sign you in.");
+      setSeat(typeof d.memberNumber === "number" ? d.memberNumber : null);
+      setName(d.name ?? claim.name ?? "");
+      setBusy(false);
+      setMode("welcome");
+    } catch {
+      fail("Something went wrong. Try again.");
+    }
+  };
 
   useEffect(() => {
     if (open && mode === "code" && !initialCode) codeRef.current?.focus({ preventScroll: true });
@@ -240,6 +279,35 @@ export function Door({
               {busy ? "Preparing your account…" : "Accept invitation"}
             </button>
             <p className="door-fine">What you play, read and watch belongs to you. Nothing you do is shown to anyone else.</p>
+          </form>
+        </>
+      )}
+
+      {mode === "claim" && claim && (
+        <>
+          <h1 className="door-title door-title-sm">{claim.name ? `Welcome, ${claim.name}.` : "Welcome."}</h1>
+          <p className="door-lede">Choose a password for {claim.email}.</p>
+          <form className="door-form" onSubmit={choose}>
+            <input type="email" autoComplete="username" value={claim.email} readOnly hidden />
+            <label>
+              <span>Password</span>
+              <input
+                ref={firstRef}
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+              />
+            </label>
+            <p className="door-status" role="status" aria-live="polite">
+              {error || " "}
+            </p>
+            <button type="submit" className="door-primary" disabled={busy}>
+              {busy ? "Signing in…" : "Continue"}
+            </button>
           </form>
         </>
       )}

@@ -23,6 +23,8 @@ export async function POST(request: Request) {
       .from(passwordResetTokens)
       .where(and(
         eq(passwordResetTokens.tokenHash, tokenHash),
+        // An app's first-password token chooses a first password only (lib/setup-codes.ts), never resets one.
+        eq(passwordResetTokens.purpose, "reset"),
         isNull(passwordResetTokens.usedAt),
         gt(passwordResetTokens.expiresAt, new Date()),
       ))

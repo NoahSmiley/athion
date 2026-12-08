@@ -3,50 +3,49 @@ import { asc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { getFounderUser } from "@/lib/auth/roles";
-import { RoleSelect } from "./role-select";
+import { codeStates, recentEvents } from "@/lib/setup-codes";
+import { MembersPanel, type Row } from "./members-panel";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Every account, adding a member (with no password and a setup code to hand over), each one's
+ * code, and who did what (lib/setup-codes.ts).
+ */
 export default async function AdminAccountsPage() {
   const founder = await getFounderUser();
   if (!founder) redirect("/");
 
-  const rows = await db
-    .select({
-      id: users.id,
-      email: users.email,
-      displayName: users.displayName,
-      role: users.role,
-      createdAt: users.createdAt,
-    })
-    .from(users)
-    .orderBy(asc(users.createdAt));
+  const [accounts, codes, events] = await Promise.all([
+    db
+      .select({ id: users.id, email: users.email, displayName: users.displayName, username: users.username, role: users.role, createdAt: users.createdAt })
+      .from(users)
+      .orderBy(asc(users.createdAt)),
+    codeStates(),
+    recentEvents(),
+  ]);
+
+  const rows: Row[] = accounts.map((u) => {
+    const code = codes.get(u.id);
+    return {
+      id: u.id,
+      email: u.email,
+      name: u.displayName ?? u.username ?? null,
+      role: u.role,
+      createdAt: u.createdAt.toISOString(),
+      isSelf: u.id === founder.id,
+      code: code ? { state: code.state, at: code.at.toISOString(), via: code.via } : null,
+    };
+  });
 
   return (
     <>
       <h1>Accounts</h1>
       <p className="muted">{rows.length} active account{rows.length === 1 ? "" : "s"}.</p>
-
-      <table className="admin-apps-table">
-        <thead>
-          <tr>
-            <th>Email</th>
-            <th className="hide-mobile">Name</th>
-            <th>Role</th>
-            <th className="hide-mobile">Created</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((user) => (
-            <tr key={user.id}>
-              <td className="email-cell">{user.email}</td>
-              <td className="muted hide-mobile">{user.displayName ?? "—"}</td>
-              <td><RoleSelect userId={user.id} role={user.role} isSelf={user.id === founder.id} /></td>
-              <td className="muted hide-mobile">{new Date(user.createdAt).toLocaleDateString()}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <MembersPanel
+        rows={rows}
+        events={events.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() }))}
+      />
     </>
   );
 }

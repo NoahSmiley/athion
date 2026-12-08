@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ListItem } from "@/lib/christmas";
+import type { ListItem, ListLink } from "@/lib/christmas";
 
 // This browser's claims: item id -> the token that can undo it. Kept in
 // localStorage so a family member can undo their own mark later on the same phone.
@@ -21,6 +21,13 @@ function save(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {}
+}
+
+// "$449 at Amazon", "Used, $380 on eBay", "More on eBay".
+function place(l: ListLink): string {
+  if (l.kind === "search") return l.label ?? `More on ${l.store}`;
+  const at = l.store === "eBay" ? `on ${l.store}` : `at ${l.store}`;
+  return [l.label, l.price ? `${l.price} ${at}` : at.replace(/^(on|at) /, "")].filter(Boolean).join(", ");
 }
 
 export function ListRows({ items, owner }: { items: ListItem[]; owner: boolean }) {
@@ -77,21 +84,31 @@ export function ListRows({ items, owner }: { items: ListItem[]; owner: boolean }
 
   const row = (item: ListItem) => {
     const yours = item.claim && mine[item.id];
+    const [first, ...rest] = item.links;
     return (
       <li key={item.id} className={item.claim ? "xm-row xm-taken" : "xm-row"}>
         <div className="xm-what">
           {item.wanted && <span className="xm-tag">Most wanted</span>}
-          {item.url ? (
-            <a href={item.url} target="_blank" rel="noopener noreferrer" className="xm-title">
+          {first ? (
+            <a href={first.url} target="_blank" rel="noopener noreferrer" className="xm-title">
               {item.title}
               <span className="xm-arrow" aria-hidden="true">↗</span>
             </a>
           ) : (
             <span className="xm-title">{item.title}</span>
           )}
-          {(item.store || item.price) && (
-            <span className="xm-meta">
-              {[item.price, item.store].filter(Boolean).join("  ·  ")}
+          {first && <span className="xm-meta">{place(first)}</span>}
+          {rest.length > 0 && (
+            <span className="xm-also">
+              Also at{" "}
+              {rest.map((l, i) => (
+                <span key={l.url}>
+                  {i > 0 && <span className="st-dim">{"  ·  "}</span>}
+                  <a href={l.url} target="_blank" rel="noopener noreferrer">
+                    {place(l)}
+                  </a>
+                </span>
+              ))}
             </span>
           )}
           {item.note && <span className="xm-note">{item.note}</span>}

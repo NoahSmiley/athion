@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigserial, boolean, check, integer, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigserial, boolean, check, integer, jsonb, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -182,8 +182,6 @@ export const ideAuthCodes = pgTable(
 export const christmasItems = pgTable("christmas_items", {
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title").notNull(),
-  url: text("url"),
-  price: text("price"),
   note: text("note"),
   wanted: boolean("wanted").notNull().default(false),
   /** The name the claimer gave, if any. */
@@ -191,5 +189,36 @@ export const christmasItems = pgTable("christmas_items", {
   /** SHA-256 of the token in the claimer's browser; only that token unmarks it. */
   claimTokenHash: text("claim_token_hash"),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The eBay search the watcher refills this item from (drizzle/0020, lib/christmas-watch.ts). */
+  watch: jsonb("watch").$type<EbayWatch>(),
+});
+
+export type EbayWatch = {
+  /** eBay search words. */
+  q: string;
+  condition?: "new" | "used";
+  maxPrice?: number;
+  /** Words a listing title must all contain, and must not contain (case-insensitive). */
+  include?: string[];
+  exclude?: string[];
+  /** How many live eBay listings to keep on the page (default 3). */
+  keep?: number;
+};
+
+// Where to buy a list item (drizzle/0020). The page links the first live one.
+export const christmasLinks = pgTable("christmas_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  itemId: uuid("item_id").notNull().references(() => christmasItems.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  price: text("price"),
+  label: text("label"),
+  position: integer("position").notNull().default(0),
+  kind: text("kind").$type<"store" | "listing" | "search">().notNull().default("store"),
+  status: text("status").$type<"live" | "gone">().notNull().default("live"),
+  source: text("source").$type<"manual" | "watch">().notNull().default("manual"),
+  ebayItemId: text("ebay_item_id"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  goneAt: timestamp("gone_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

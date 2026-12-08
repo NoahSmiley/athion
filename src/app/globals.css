@@ -309,3 +309,6 @@ a.xm-title:hover { color: rgba(255, 255, 255, 0.75); }
   .xm-row { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 24px; }
   .xm-act { justify-content: flex-end; }
 }
+.xm-also { font-size: 13px; color: rgba(255, 255, 255, 0.5); line-height: 1.6; }
+.xm-also a { color: rgba(255, 255, 255, 0.8); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, 0.25); }
+.xm-also a:hover { color: #fff; }

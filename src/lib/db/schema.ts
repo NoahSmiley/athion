@@ -177,18 +177,12 @@ export const ideAuthCodes = pgTable(
   ],
 );
 
-// athion.me/christmas (drizzle/0019): the founder's Christmas list. Family can open it
-// without an account and mark an item as theirs; the founder never sees the claims.
+// athion.me/christmas (drizzle/0019): Noah's Christmas list, open to family without an account.
 export const christmasItems = pgTable("christmas_items", {
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title").notNull(),
   note: text("note"),
   wanted: boolean("wanted").notNull().default(false),
-  /** The name the claimer gave, if any. */
-  claimedBy: text("claimed_by"),
-  /** SHA-256 of the token in the claimer's browser; only that token unmarks it. */
-  claimTokenHash: text("claim_token_hash"),
-  claimedAt: timestamp("claimed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   /** The eBay search the watcher refills this item from (drizzle/0020, lib/christmas-watch.ts). */
   watch: jsonb("watch").$type<EbayWatch>(),

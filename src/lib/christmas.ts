@@ -1,13 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { christmasItems, christmasLinks } from "@/lib/db/schema";
 
-// athion.me/christmas: the founder's Christmas list for family. Items are added for him
+// athion.me/christmas: Noah's Christmas list for family. Items are added for him
 // straight into christmas_items (drizzle/0019), with where to buy each in
-// christmas_links (drizzle/0020); lib/christmas-watch.ts keeps the eBay ones current. Anyone with the link can mark an item as
-// the one they're getting; the browser that marked it keeps a token, and only that token
-// unmarks it. The founder's view never says what has been claimed.
+// christmas_links (drizzle/0020); lib/christmas-watch.ts keeps the eBay ones current.
 
 export type ListLink = {
   url: string;
@@ -24,11 +21,7 @@ export type ListItem = {
   links: ListLink[];
   note: string | null;
   wanted: boolean;
-  /** null when nobody has it, or when the founder is looking. */
-  claim: { by: string | null } | null;
 };
-
-const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 const STORES: Record<string, string> = {
   "amazon.com": "Amazon",
@@ -57,6 +50,7 @@ const STORES: Record<string, string> = {
   "rackfinity.com": "Rackfinity",
   "serverrack.com": "ServerRack",
   "cobrafoaminserts.com": "Cobra Foam",
+  "venbafragrance.com": "Venba",
 };
 
 /** The store's name from a link: "Amazon", "B&H", or the bare host for one not listed. */
@@ -71,7 +65,7 @@ export function storeOf(url: string): string {
 
 const KIND_ORDER = { store: 0, listing: 1, search: 2 } as const;
 
-export async function listItems(forOwner: boolean): Promise<ListItem[]> {
+export async function listItems(): Promise<ListItem[]> {
   const rows = await db.select().from(christmasItems).orderBy(desc(christmasItems.wanted), asc(christmasItems.createdAt));
   const links = rows.length
     ? await db
@@ -89,27 +83,5 @@ export async function listItems(forOwner: boolean): Promise<ListItem[]> {
       .map((l) => ({ url: l.url, store: storeOf(l.url), price: l.price, label: l.label, kind: l.kind })),
     note: r.note,
     wanted: r.wanted,
-    claim: forOwner || !r.claimedAt ? null : { by: r.claimedBy },
   }));
-}
-
-/** Marks an unclaimed item; returns the token that can unmark it, or null if it's taken or gone. */
-export async function claimItem(id: string, by: string | null): Promise<string | null> {
-  const token = randomBytes(24).toString("base64url");
-  const done = await db
-    .update(christmasItems)
-    .set({ claimedBy: by, claimTokenHash: hash(token), claimedAt: new Date() })
-    .where(and(eq(christmasItems.id, id), isNull(christmasItems.claimedAt)))
-    .returning({ id: christmasItems.id });
-  return done.length ? token : null;
-}
-
-/** Unmarks an item, only with the token its claim was made with. */
-export async function unclaimItem(id: string, token: string): Promise<boolean> {
-  const done = await db
-    .update(christmasItems)
-    .set({ claimedBy: null, claimTokenHash: null, claimedAt: null })
-    .where(and(eq(christmasItems.id, id), eq(christmasItems.claimTokenHash, hash(token))))
-    .returning({ id: christmasItems.id });
-  return done.length > 0;
 }

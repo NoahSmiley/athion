@@ -15,8 +15,8 @@ const APPS: Record<string, { dir: string; fallback: Record<string, string> }> = 
   flux: {
     dir: "flux",
     fallback: {
-      mac: "https://athion.me/dl/flux/Flux_0.6.1_aarch64.dmg",
-      windows: "https://athion.me/dl/flux/Flux_0.6.1_x64-setup.exe",
+      mac: "https://athion.me/dl/flux/Flux_0.7.0_aarch64.dmg",
+      windows: "https://athion.me/dl/flux/Flux_0.7.0_x64-setup.exe",
     },
   },
 };

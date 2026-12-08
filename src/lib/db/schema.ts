@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigserial, check, integer, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigserial, boolean, check, integer, pgTable, uuid, text, timestamp, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -176,3 +176,20 @@ export const ideAuthCodes = pgTable(
     ),
   ],
 );
+
+// athion.me/christmas (drizzle/0019): the founder's Christmas list. Family can open it
+// without an account and mark an item as theirs; the founder never sees the claims.
+export const christmasItems = pgTable("christmas_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: text("title").notNull(),
+  url: text("url"),
+  price: text("price"),
+  note: text("note"),
+  wanted: boolean("wanted").notNull().default(false),
+  /** The name the claimer gave, if any. */
+  claimedBy: text("claimed_by"),
+  /** SHA-256 of the token in the claimer's browser; only that token unmarks it. */
+  claimTokenHash: text("claim_token_hash"),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

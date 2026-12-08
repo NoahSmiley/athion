@@ -6,8 +6,8 @@ const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 // athion.me is invite only. Visitors who aren't signed in get the door: "/"
 // shows the landing page, and every other page sends them to sign in and back.
 // Only these pages are open: the door itself, the policies, the status page,
-// and the two sign-in handoffs (TV activation, app sign-in) that check the
-// session themselves.
+// the founder's Christmas list for family, and the two sign-in handoffs (TV
+// activation, app sign-in) that check the session themselves.
 const PUBLIC_PATHS = new Set<string>([
   "/",
   "/welcome",
@@ -18,6 +18,7 @@ const PUBLIC_PATHS = new Set<string>([
   "/reset-password",
   "/status",
   "/activate",
+  "/christmas",
 ]);
 
 const PUBLIC_PREFIXES = [
@@ -26,6 +27,7 @@ const PUBLIC_PREFIXES = [
   "/api/infra/status",
   "/api/health",
   "/api/prime/",
+  "/api/christmas/",
   "/fonts/",
   "/favicon",
   "/robots",

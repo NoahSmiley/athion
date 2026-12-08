@@ -276,3 +276,36 @@ html:has(.plot-field) body { overflow-x: clip; }
 .post-more a:hover .post-more-title { color: rgba(255, 255, 255, 0.6); }
 .post-more-meta { color: rgba(255, 255, 255, 0.5); font-size: 13px; }
 @media (min-width: 768px) { .post { padding: 0 32px 40px; gap: 72px; } }
+
+/* athion.me/christmas: the status page's black page, with a list of links. */
+.xm { min-height: 100svh; display: flex; flex-direction: column; background: #000; color: #fff; }
+.xm-main { flex: 1; display: grid; grid-template-columns: 1fr; align-content: start; gap: 24px 64px; width: 100%; max-width: 1440px; margin: 0 auto; padding: 40px 24px 64px; }
+.xm-line { max-width: 17em; font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.2rem); }
+.xm-fig { position: relative; width: 100%; aspect-ratio: 4 / 3; margin-top: 24px; cursor: pointer; }
+.xm-rows { margin: 40px 0 0; padding: 0; list-style: none; }
+.xm-row { display: grid; grid-template-columns: 1fr; gap: 10px; padding: 18px 0; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.xm-rows .xm-row:last-child { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.xm-what { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.xm-title { font-size: 17px; line-height: 1.35; color: #fff; overflow-wrap: anywhere; }
+a.xm-title:hover { color: rgba(255, 255, 255, 0.75); }
+.xm-arrow { margin-left: 6px; color: rgba(255, 255, 255, 0.45); font-size: 14px; }
+.xm-meta { font: 12px var(--font-mono, ui-monospace, monospace); color: rgba(255, 255, 255, 0.5); }
+.xm-note { font-size: 14px; color: rgba(255, 255, 255, 0.6); }
+.xm-tag { font: 11px var(--font-mono, ui-monospace, monospace); letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); }
+.xm-error { font-size: 13px; color: rgba(255, 170, 150, 0.95); }
+.xm-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 14px; }
+.xm-link { padding: 0; border: 0; background: none; color: #fff; font: inherit; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(255, 255, 255, 0.35); cursor: pointer; }
+.xm-link:hover { text-decoration-color: #fff; }
+.xm-link:disabled { opacity: 0.5; cursor: default; }
+.xm-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.xm-input { width: 200px; padding: 6px 0; border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.35); background: transparent; color: #fff; font-size: 16px; outline: none; border-radius: 0; }
+.xm-input:focus { border-bottom-color: #fff; }
+.xm-taken .xm-title { color: rgba(255, 255, 255, 0.5); }
+.xm-sub { margin: 48px 0 0; font-size: 13px; font-weight: 400; color: rgba(255, 255, 255, 0.45); }
+.xm-empty { margin: 40px 0 0; color: rgba(255, 255, 255, 0.5); }
+@media (min-width: 900px) {
+  .xm-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; padding-top: 72px; }
+  .xm-fig { margin-top: 0; position: sticky; top: 96px; }
+  .xm-row { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 24px; }
+  .xm-act { justify-content: flex-end; }
+}

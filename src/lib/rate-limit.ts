@@ -1,7 +1,8 @@
 // In-memory rate limiter. Resets when the process restarts. Good enough for
 // low-traffic abuse prevention; replace with Redis if we ever scale.
 //
-// No imports: src/lib/review7-ratelimit.test.ts loads this file with plain `node --test`.
+// No imports: the review PoCs (src/lib/review8-, review9- and review10-ratelimit.test.ts) load this
+// file with plain `node --test`.
 
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
@@ -162,10 +163,82 @@ export const APP_PASSWORD_CHECKS_PER_MINUTE = 600;
 
 /** Wrong keys one keyholder (a sealed computer, or a session that proved the password) takes every 15 minutes. */
 export const KEYHOLDER_FAILURES = 10;
-/** Wrong keys an account takes every 15 minutes across all its keyholder checks: bounds an app that calls every session sealed or proven. */
+/**
+ * The account's soft keyholder cap: wrong keys every 15 minutes across its keyholder checks. It
+ * never refuses by itself; while it is full, a keyholder that already has a wrong key in the window
+ * waits, and one with none still gets its check.
+ */
+export const KEYHOLDER_SOFT_CAP = 50;
+/**
+ * The account's hard keyholder cap: while it is full, every keyholder check waits except from a
+ * keyholder Athion has seen pass. Bounds an app (a leaked secret) that invents sealed computers.
+ */
 export const KEYHOLDER_CAP = 100;
 /** Wrong keys an account takes every 15 minutes across every other check (its shared 25 included): bounds a leaked app secret, which can name any address. */
-export const OTHERS_CAP = 100;
+export const OTHERS_CAP = 50;
+
+// Keyholders Athion has seen pass: the device and the session of every check whose key was right
+// (recordAppPasswordSuccess), per account, each kept 30 days from its latest pass. Such a keyholder
+// is held only by its own 10, never by the account's keyholder caps. Only a right key adds to this,
+// so nobody without the password can; and since one account's entries are bounded apart from every
+// other's, someone with one password can't push another account's computers out.
+export const SEEN_PASSING_MS = 30 * 24 * 60 * 60 * 1000;
+/** Devices and sessions remembered per account; past it, the one that passed least recently goes. */
+export const SEEN_PER_ACCOUNT = 64;
+/** Accounts remembered; past it, the one with the least recent pass goes. */
+export const SEEN_ACCOUNTS = 10_000;
+const seenPassing = new Map<string, Map<string, number>>();
+
+const seenIds = (session: string | null, sealed: boolean, device: string | null) => {
+  const ids: string[] = [];
+  if (sealed && device) ids.push(`device:${device}`);
+  if (session !== null) ids.push(`session:${session}`);
+  return ids;
+};
+
+function hasPassed(app: string, email: string, session: string | null, sealed: boolean, device: string | null): boolean {
+  const account = seenPassing.get(`${app}:${email}`);
+  if (!account) return false;
+  const now = Date.now();
+  let seen = false;
+  for (const id of seenIds(session, sealed, device)) {
+    const until = account.get(id);
+    if (until === undefined) continue;
+    if (until > now) seen = true;
+    else account.delete(id);
+  }
+  return seen;
+}
+
+/**
+ * A right key through an app's server, from a session: Athion has seen this session (and, when
+ * sealed, its device) pass, for 30 days from now. From then on it is held only by its own 10.
+ * A session that passes has proved the password, so it is a keyholder from here on whether or not
+ * this check said so. A sign-in (no session) records nothing.
+ */
+export function recordAppPasswordSuccess(
+  app: string,
+  email: string,
+  session: string | null = null,
+  sealed = false,
+  _proven = false,
+  device: string | null = null,
+): void {
+  const ids = seenIds(session, sealed, device);
+  if (ids.length === 0) return;
+  const key = `${app}:${email}`;
+  const account = seenPassing.get(key) ?? new Map<string, number>();
+  // Delete and set again, so each map stays in order of the latest pass and the oldest goes first.
+  seenPassing.delete(key);
+  seenPassing.set(key, account);
+  const until = Date.now() + SEEN_PASSING_MS;
+  for (const id of ids) {
+    account.delete(id);
+    account.set(id, until);
+  }
+  while (account.size > SEEN_PER_ACCOUNT) account.delete(account.keys().next().value!);
+  while (seenPassing.size > SEEN_ACCOUNTS) seenPassing.delete(seenPassing.keys().next().value!);
+}
 
 /**
  * Every request from an app's server (Flux's /api/auth/flux routes) comes from that server's
@@ -179,10 +252,11 @@ const appAddressKey = (app: string, clientAddress: string | null) => `${app}:${c
  * - a keyholder check (a session that is `sealed`, its computer sealed in the account's latest key
  *   backup, or `proven`, it proved the password): its own 10, keyed by `device` when sealed and
  *   given (many sessions minted on one computer are still one computer), else by session; and the
- *   account's keyholder cap of 100. Nobody without the password or one of the member's computers
- *   adds to these, so anonymous guessing never holds a keyholder off.
+ *   account's keyholder count, which the soft cap of 50 and the hard cap of 100 read. Nobody
+ *   without the password or one of the member's computers adds to these, so anonymous guessing
+ *   never holds a keyholder off.
  * - every other check (sign-ins; sessions neither sealed nor proven): the account's shared 25,
- *   which never refuses on its own (see checkAppPasswordAttempt), and the others' cap of 100.
+ *   which never refuses on its own (see checkAppPasswordAttempt), and the others' cap of 50.
  */
 function appFailureKind(app: string, email: string, session: string | null, sealed: boolean, proven: boolean, device: string | null) {
   if (session !== null && (sealed || proven)) {
@@ -204,8 +278,11 @@ const wrongFrom = (app: string, email: string, clientAddress: string | null) => 
 /**
  * A password check through an app's server, before the key is looked at: against the member
  * address (10 every 15 minutes, every check), then the app's ceiling (and its /48 share), then:
- * - a keyholder check is refused while its own 10 or the account's keyholder cap is full;
- * - any other check is refused while the others' cap is full. The account's shared 25 never
+ * - a keyholder check is refused while its own 10 is full. A keyholder Athion has seen pass
+ *   (recordAppPasswordSuccess) is held by nothing else. Any other is refused while the account's
+ *   hard keyholder cap (100) is full; and while its soft cap (50) is full, a keyholder that already
+ *   has a wrong key in the window waits, and one with none still gets its check.
+ * - any other check is refused while the others' cap (50) is full. The account's shared 25 never
  *   refuses on its own: while it is full, an address (/64) that already has a wrong key on this
  *   account in the window is refused, and so is a /48 with 2 or more; a fresh address still gets
  *   its check, so a correct key from it goes through.
@@ -227,7 +304,14 @@ export function checkAppPasswordAttempt(
   const kind = appFailureKind(app, email, session, sealed, proven, device);
   if (kind.keyholder) {
     const own = refusedWhileFull(kind.own, KEYHOLDER_FAILURES);
-    return own.ok ? refusedWhileFull(kind.cap, KEYHOLDER_CAP) : own;
+    if (!own.ok || hasPassed(app, email, session, sealed, device)) return own;
+    const hard = refusedWhileFull(kind.cap, KEYHOLDER_CAP);
+    if (!hard.ok) return hard;
+    const soft = rateLimitReached(kind.cap, KEYHOLDER_SOFT_CAP);
+    if (!soft.reached) return OK;
+    // Under attack: a keyholder that already guessed wrong waits; one with none gets its check.
+    const guessed = refusedWhileFull(kind.own, 1);
+    return guessed.ok ? OK : { ok: false, retryAfterMs: Math.min(guessed.retryAfterMs, soft.retryAfterMs) };
   }
   const cap = refusedWhileFull(kind.cap, OTHERS_CAP);
   if (!cap.ok) return cap;

@@ -451,23 +451,48 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: newSession(), proven: true })).status, 200);
   });
 
-  test("sealed sessions get 10 failures each, but keyholders never past the account's 100 in 15 minutes", async () => {
+  test("a stolen computer and ten it wrote in, 10 wrong keys each: past the account's soft 50 each that guessed wrong waits, and the owner's Mac, never seen to pass, still confirms", async () => {
     const k = await keyed();
     const wrong = await wrongKey();
+    const planted = Array.from({ length: 11 }, () => newSession());
     let checked = 0;
-    for (let s = 0; s < 11; s++) {
-      const session = newSession();
+    for (const device of planted) {
       for (let i = 0; i < 10; i++) {
-        const res = await flux("confirm", { email: k.email, authKey: wrong, session, sealed: true });
+        const res = await flux("confirm", { email: k.email, authKey: wrong, sealed: true, device });
         if (res.status === 401) checked++;
-        else assert.equal(res.status, 429);
+        else assert.deepEqual([res.status, res.body.reason], [429, "busy"]);
       }
     }
-    assert.equal(checked, 100, "wrong keys checked for the account");
-    const fresh = await flux("confirm", { email: k.email, authKey: k.fluxKey, session: newSession(), sealed: true });
-    assert.deepEqual([fresh.status, fresh.body.reason], [429, "busy"], "even a fresh sealed session, with the right key, waits");
-    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, proven: true })).status, 429, "and a proven one: the keyholders' 100 is one cap");
+    assert.equal(checked, 50 + 6, "five take their 10 and fill the soft 50; each of the other six gets one");
+    const again = await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: planted[5] });
+    assert.deepEqual([again.status, again.body.reason], [429, "busy"], "a computer that guessed wrong waits, even with the right key");
+    const mac = await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: newSession() });
+    assert.equal(mac.status, 200, `the owner's Mac confirms removing the stolen computer (${mac.text})`);
     assert.equal((await flux("login", { login: k.email, authKey: k.fluxKey })).status, 200, "sign-in counts apart from keyholders");
+  });
+
+  test("invented sealed computers stop at the account's hard 100; a computer or session Athion has seen pass still confirms, and is held only by its own 10", async () => {
+    const k = await keyed();
+    const wrong = await wrongKey();
+    const mac = newSession();
+    const phone = newSession();
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: mac })).status, 200, "the Mac passes once");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, session: phone, proven: true })).status, 200, "and the phone's session");
+    let checked = 0;
+    for (let i = 0; i < 110; i++) {
+      const res = await flux("confirm", { email: k.email, authKey: wrong, sealed: true, device: newSession() });
+      if (res.status === 401) checked++;
+      else assert.deepEqual([res.status, res.body.reason], [429, "busy"]);
+    }
+    assert.equal(checked, 100, "wrong keys checked from invented computers");
+    const unseen = await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: newSession() });
+    assert.deepEqual([unseen.status, unseen.body.reason], [429, "busy"], "a computer never seen to pass waits, even with the right key");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, proven: true })).status, 429, "and so does a proven session never seen to pass");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: mac })).status, 200, "the Mac, in a new session");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, session: phone, proven: true })).status, 200, "the phone's session");
+    assert.equal((await flux("login", { login: k.email, authKey: k.fluxKey })).status, 200, "sign-in counts apart from keyholders");
+    for (let i = 0; i < 10; i++) assert.equal((await flux("confirm", { email: k.email, authKey: wrong, sealed: true, device: mac })).status, 401);
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, sealed: true, device: mac })).status, 429, "the Mac's own 10 still hold it");
   });
 
   test("one IPv6 /48 gets a tenth of Flux's password-check ceiling (60 a minute); another /48 goes on", async () => {

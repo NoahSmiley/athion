@@ -1,4 +1,4 @@
-# Athion password and the Flux DM vault (contract, rounds 7 to 9)
+# Athion password and the Flux DM vault (contract, rounds 7 to 10)
 
 Updated: 2026-12-08
 
@@ -270,21 +270,42 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
   - Flux, keyholder checks: a session check (`confirm`, `vault`, `vault-replace`, `password`) with
     `sealed: true` (the session's computer is sealed in the account's latest key backup) or
     `proven: true` (the session proved the password: made by signing in with it, or Athion already
-    accepted a key from it). Each has its own 10 wrong keys per 15 minutes, keyed by `device` when
-    sealed and given (many sessions minted on one stolen computer are still one computer), else by
-    `session`; and the account's keyholder cap of 100 per 15 minutes bounds an app (a leaked
-    secret) that calls every session sealed or proven. A keyholder check is refused while either is
-    full, and never counts in, nor waits on, the buckets below. Nobody without the password or one
-    of the member's computers can add to these, so anonymous guessing never holds a keyholder off.
+    accepted a key from it). A keyholder check never counts in, nor waits on, the buckets of the
+    next item. In order:
+    - Own budget: 10 wrong keys per 15 minutes per keyholder, keyed by `device` when sealed and
+      given (many sessions minted on one stolen computer are still one computer), else by
+      `session`; refused while full.
+    - Seen passing: Athion remembers, in memory, the session and (when sealed) the device of every
+      session check whose key was right, for 30 days from its latest pass, at most 64 per account
+      (the least recent going first) and 10,000 accounts (the account with the least recent pass
+      going first). A keyholder whose device or session is remembered is held only by its own
+      budget, never by the two caps below. Only a right key adds to this, so nobody without the
+      password can, and nobody with one account's password can push another account's computers
+      out. A session that passes is recorded whether or not its check said sealed or proven: it
+      has proved the password from then on.
+    - Hard keyholder cap: 100 wrong keys per 15 minutes per account, across its keyholder checks;
+      while full, every keyholder check is refused except from one seen passing. It keeps an app (a
+      leaked secret) that invents sealed computers at 100 per account per 15 minutes on this path.
+    - Soft keyholder cap: 50 of those 100. It NEVER refuses by itself; while it is full, a keyholder
+      that already has a wrong key in the window is refused before the key is looked at, and one
+      with none still gets its check.
+
+    So a stolen computer that is still a member, and the computers it writes in (10 new ids a day
+    for sessions that haven't proved the password, each announced to the owner), fill the soft 50
+    and then get one wrong key each; the owner's computers, which have none, still confirm removing
+    it, and those that passed since Athion started are never held. Reaching the hard 100 in one
+    window takes at least 55 sealed computers guessing: 5 that fill the soft 50 with their 10 each,
+    then 50 more with one each; at 10 new ids a day, that is 6 days of planting, every computer
+    announced to the owner.
   - Flux, every other check (`login`, which has no session; sessions neither sealed nor proven):
     the account's shared bucket, 25 per 15 minutes, which NEVER refuses a check by itself. While
     it is full, an address (/64, or an IPv4 address) that already has a wrong key on this account
     in the window is refused before the key is looked at, and so is a /48 with 2 or more; a fresh
     address still gets its check, and a correct key from it goes through. So 25 wrong sign-ins by
-    anyone who knows an email hold off only the addresses that made them. The others' cap, 100 per
+    anyone who knows an email hold off only the addresses that made them. The others' cap, 50 per
     15 minutes per account (the shared 25 included), is refused while full: it keeps a leaked app
-    secret, which can name any address, at 100 guesses per account per 15 minutes on this path;
-    reaching it takes wrong keys from 75 or more /64s in 38 or more /48s (or IPv4 addresses), after
+    secret, which can name any address, at 50 guesses per account per 15 minutes on this path;
+    reaching it takes wrong keys from 25 or more /64s in 13 or more /48s (or IPv4 addresses), after
     the 25.
 - Flux-wide ceilings count only requests their address bucket let through: key checks 600 a
   minute, prelogin 6000 a minute, `first-password` 120 a minute, `vault-status` 600 a minute. Each
@@ -321,6 +342,13 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
     base64url or comes without `sealed: true` (the contract has Flux send it only then).
     `recordAppPasswordFailure` takes the member address as its last parameter (after `device`);
     without one it records no address, so the under-attack rule can't hold that address off.
+11. Keyholders seen passing (round 10): every session check whose key was right records its
+    session, and its device when sealed and given, through `recordAppPasswordSuccess` (same
+    parameters as `recordAppPasswordFailure`, without the address), not only keyholder checks: a
+    session that passes has proved the password. A keyholder counts as seen when either its device
+    or its session is remembered. Seen keyholders' wrong keys still count toward the two caps, so a
+    member's own typos can fill them for computers that haven't passed. When the soft cap refuses
+    a keyholder, the Retry-After is the earlier of the two windows (the soft cap's and its own).
 
 ## 9. What still says whether an account exists
 

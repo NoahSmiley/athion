@@ -152,6 +152,11 @@ A password changed or reset anywhere (athion.me, Flux, a reset email, a setup co
 ends every athion.me session of that account, on every browser; the browser that changed it in
 Settings stays signed in with a new session.
 
+Flux's password-check limits live in memory (`docs/PASSWORD_VAULT.md`, section 7), and so does
+the list of computers and sessions Athion has seen pass a check: a restart empties both. Right
+after one, no computer counts as seen until it next passes; meanwhile the soft keyholder cap still
+lets a computer with no wrong key of its own through.
+
 Rolling back: the previous release ignores the new columns, but it signs in only with
 `password_hash`, which upgraded and new accounts no longer have. After a rollback those members
 need a reset by email or a setup code (or the backup, while it exists, restored for them). The

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkKey, findAccount, readLogin, type Account, type KeyCheck } from "@/lib/auth/accounts";
 import { hasAppSecret } from "@/lib/ide-auth";
-import { checkAppPasswordAttempt, recordAppPasswordFailure, retryAfter } from "@/lib/rate-limit";
+import { checkAppPasswordAttempt, recordAppPasswordFailure, recordAppPasswordSuccess, retryAfter } from "@/lib/rate-limit";
 
 // Flux's server-to-server routes (docs/PASSWORD_VAULT.md, "Athion, Flux routes"). Every request
 // carries Flux's app secret as `Authorization: Bearer <secret>` (IDE_APP_SECRET_FLUX here,
@@ -53,7 +53,7 @@ const SESSION_RE = /^[A-Za-z0-9_-]{43}$/;
 
 export type FluxCaller = {
   account: Account | null;
-  /** Checks a fluxKey for the account; a wrong one counts as a failure (the account's, or the session's). */
+  /** Checks a fluxKey for the account; a wrong one counts as a failure (the account's, or the keyholder's), a right one marks the session as seen to pass. */
   check: (key: string) => Promise<KeyCheck>;
 };
 
@@ -114,6 +114,9 @@ export async function callerFor(
         if (!checked.ok && checked.reason === "invalid") {
           recordAppPasswordFailure("flux", bucket, s.session, s.sealed, s.proven, s.device, address.value);
         }
+        // A right key from a session: Athion has seen it (and its device) pass, so the account's
+        // keyholder caps never hold it off (rate-limit.ts, recordAppPasswordSuccess).
+        if (checked.ok) recordAppPasswordSuccess("flux", bucket, s.session, s.sealed, s.proven, s.device);
         return checked;
       },
     },

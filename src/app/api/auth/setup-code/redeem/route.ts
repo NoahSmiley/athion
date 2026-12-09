@@ -6,9 +6,10 @@ import { REFUSALS, codesHeldOff, isHexDigest, redeemSetupCode } from "@/lib/setu
  * POST { code, passwordToken? } from Flux's server, with Flux's app secret as `Authorization:
  * Bearer <secret>`: a member typed their setup code into Flux. Spends it and answers with whose it
  * was, `{ email, displayName, username, passwordToken }`, so Flux signs them in as Athion sign-in
- * does. `passwordToken` is the SHA-256 (hex) of a token the app keeps; Athion keeps it if the
- * account has no password, and it answers whether it did. With it the app can later have the
- * member choose a password (lib/setup-codes.ts, chooseFirstPassword).
+ * does. `passwordToken` is the commitment: hex SHA-256 of the credential the app holds (itself hex
+ * SHA-256 of a token the app keeps). Athion keeps it, for 30 days, if the account has no password,
+ * and answers whether it did. With the credential the app can later have the member choose a
+ * password (lib/setup-codes.ts, chooseFirstPassword).
  *
  * Refused: 401 without the secret; 400 for a malformed body; otherwise lib/setup-codes.ts's
  * REFUSALS, `{ error, reason }`, every one of which counts against the hour's failed tries.

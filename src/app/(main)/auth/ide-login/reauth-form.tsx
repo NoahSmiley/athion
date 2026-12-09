@@ -87,14 +87,10 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
         setSignedIn(chosen.account);
         authKey = credentials.authKey;
       } else {
-        authKey = (await keysFor(signedIn ? signedIn.email : email, password)).authKey;
+        authKey = (await keysFor(signedIn ? signedIn.email : email, password)).webKey;
       }
       // Signed in now if a password was just chosen: it is checked like anyone's.
-      const send = (extra: Record<string, unknown> = {}) =>
-        postJson("/api/auth/ide/reauth", { code, authKey, ...(signedIn || first ? {} : { email }), ...extra });
-      res = await send();
-      // An account from before Athion stopped receiving passwords: sent once more, it moves over.
-      if (res.status === 409 && res.body?.reason === "upgrade") res = await send({ password });
+      res = await postJson("/api/auth/ide/reauth", { code, authKey, ...(signedIn || first ? {} : { email }) });
     } catch (err) {
       setBusy(false);
       setError(err instanceof PasswordError ? err.message : "Something went wrong. Try again.");
@@ -115,6 +111,10 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
         return;
       case "no_password":
         setError(`Your account doesn't have a password yet. Set one with Forgot password, then start again from ${appName}.`);
+        return;
+      case "upgrade":
+        // An account from before: its member chooses a new password at sign-in first, then comes back here.
+        window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         return;
       case "wrong_password":
         setError(`${body.error} ${triesLeft(body.attemptsLeft ?? 0)}`);

@@ -11,12 +11,13 @@ import { REFUSALS, redeemSetupCode } from "@/lib/setup-codes";
 import { doorLimit } from "../door";
 
 /**
- * POST { code, salt, kdf, authKey } from athion.me's door: the member chooses a password with
- * their setup code. The page checked the password rules and derived the authKey with a fresh salt;
- * Athion never receives the password. Spends the code, sets the password (replacing any: a new
- * code from the owner is how a forgotten one is replaced, and then, as with a reset by email, the
- * Flux DM vault goes) and signs the browser in. `{ ok, name, memberNumber }`, or `{ error, reason }`
- * as lib/setup-codes.ts's REFUSALS.
+ * POST { code, salt, kdf, authKey, fluxKeyHash } from athion.me's door: the member chooses a
+ * password with their setup code. The page checked the password rules and derived the webKey
+ * (`authKey`) and the fluxKey's hash with a fresh salt; Athion never receives the password. Spends
+ * the code, sets the password (replacing any: a new code from the owner is how a forgotten one is
+ * replaced, and then, as on every password change, the Flux DM vault is dropped and its epoch goes
+ * up) and signs the browser in. `{ ok, name, memberNumber }`, or `{ error, reason }` as
+ * lib/setup-codes.ts's REFUSALS.
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   if (!limit.ok) return NextResponse.json({ error: REFUSALS.busy.error, reason: "busy" }, { status: 429 });
 
   const body = await request.json().catch(() => null);
-  const creds = readCredentials(body);
+  const creds = readCredentials(body, "web");
   if (!creds.ok) {
     return NextResponse.json({ error: "Reload the page and choose your password again.", reason: "password", detail: creds.error }, { status: 400 });
   }

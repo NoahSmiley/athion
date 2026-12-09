@@ -3,12 +3,13 @@ import { eq } from "drizzle-orm";
 import { db } from "../src/lib/db";
 import { users } from "../src/lib/db/schema";
 import { credentialColumns } from "../src/lib/auth/accounts";
+import { digestOfKey } from "../src/lib/auth/auth-key";
 import { ISSUED_KDF, deriveKeys, newSalt } from "../src/lib/auth/kdf";
 import { checkPasswordRules, parseCommonPasswords } from "../src/lib/auth/password-rules";
 
 // Makes the founder's account, as a page would: the password is checked against the rules and
-// derived here (Argon2id, then the authKey), and only the salt, parameters and a hash of the
-// authKey are stored. The database never holds the password or anything that opens Flux's vault.
+// derived here (Argon2id, then the webKey and fluxKey), and only the salt, parameters and the two
+// verifiers are stored. The database never holds the password or anything that opens Flux's vault.
 
 async function main() {
   const email = process.argv[2]?.toLowerCase().trim();
@@ -32,10 +33,11 @@ async function main() {
 
   const salt = newSalt();
   const kdf = { ...ISSUED_KDF };
-  const { authKey } = await deriveKeys(password, salt, kdf);
+  const { webKey, fluxKey } = await deriveKeys(password, salt, kdf);
+  const credentials = { salt, kdf, webDigest: digestOfKey(webKey), fluxDigest: digestOfKey(fluxKey) };
   const inserted = await db
     .insert(users)
-    .values({ email, ...(await credentialColumns({ salt, kdf, authKey })), displayName: "Founder", role: "founder" })
+    .values({ email, ...(await credentialColumns(credentials)), displayName: "Founder", role: "founder" })
     .returning();
 
   console.log(`Founder created: ${inserted[0].email}`);

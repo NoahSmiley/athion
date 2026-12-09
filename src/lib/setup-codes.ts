@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { memberEvents, passwordResetTokens, setupCodes, users } from "@/lib/db/schema";
 import { countRateLimit, rateLimitReached } from "@/lib/rate-limit";
-import { credentialColumns, vaultResetColumns, type Credentials } from "@/lib/auth/accounts";
+import { credentialColumns, vaultDropColumns, type Credentials } from "@/lib/auth/accounts";
 
 // Setup codes: how the owner brings a friend in without asking them to make an account. He adds
 // the member (Admin > Accounts), which makes the account with no password and a code he hands
@@ -22,8 +22,13 @@ import { credentialColumns, vaultResetColumns, type Credentials } from "@/lib/au
 /** How long a setup code works. */
 export const SETUP_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** How long an app's first-password token works, and only while the account has no password. */
-export const FIRST_PASSWORD_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+/**
+ * How long an app's first-password commitment works, and only while the account has no password.
+ * The app keeps a token T; its credential is hex SHA-256(T), and Athion keeps only the commitment,
+ * hex SHA-256(credential), from the code's redemption. Choosing the password presents the
+ * credential; it is used once and then deleted.
+ */
+export const FIRST_PASSWORD_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Failed tries (wrong, used, expired or revoked codes), from anywhere, before codes stop for the hour. */
 export const FAILED_TRIES_PER_HOUR = 100;
@@ -102,16 +107,16 @@ async function memberById(conn: Conn, id: string): Promise<Member | null> {
       username: users.username,
       displayName: users.displayName,
       passwordHash: users.passwordHash,
-      authKeyHash: users.authKeyHash,
+      webAuthKeyHash: users.webAuthKeyHash,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
-  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!(u.passwordHash || u.authKeyHash) } : null;
+  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!(u.passwordHash || u.webAuthKeyHash) } : null;
 }
 
-/** An account with no password of either kind: neither a bcrypt hash from before nor an auth key. */
-const noPassword = () => and(isNull(users.passwordHash), isNull(users.authKeyHash));
+/** An account with no password of either kind: neither a bcrypt hash from before nor verifiers. */
+const noPassword = () => and(isNull(users.passwordHash), isNull(users.webAuthKeyHash));
 
 /** Why the code with this hash can't be used: it was used, revoked or has expired, or there is none. */
 async function why(conn: Conn, hash: string): Promise<CodeRefusal> {
@@ -145,8 +150,9 @@ export type Redeemed = { ok: true; member: Member; keptPasswordToken: boolean } 
 
 /**
  * Spends a code where it was typed, in one transaction with what comes with it:
- * - "flux": Flux's server redeemed it (with its app secret). `passwordTokenHash` is the hash of a
- *   token the app keeps, which chooses the member's first password later; it is kept only if the
+ * - "flux": Flux's server redeemed it (with its app secret). `passwordTokenHash` is the commitment
+ *   (hex SHA-256 of the credential the app keeps), with which the member chooses their first
+ *   password later; it is kept only if the
  *   account has no password yet.
  * - "web": athion.me's door. `credentials` are the password the member just chose (its salt,
  *   parameters and authKey; Athion never has the password). They replace any password the account
@@ -179,7 +185,7 @@ export async function redeemSetupCode(
       const before = await memberById(tx, userId);
       await tx
         .update(users)
-        .set({ ...password, ...(before?.hasPassword ? vaultResetColumns() : {}), updatedAt: now })
+        .set({ ...password, ...(before?.hasPassword ? vaultDropColumns() : {}), updatedAt: now })
         .where(eq(users.id, userId));
     } else if (extra.passwordTokenHash) {
       const [none] = await tx
@@ -286,14 +292,15 @@ export async function firstPasswordState(tokenHash: string): Promise<FirstPasswo
 }
 
 /**
- * Chooses the first password of the token's member: once, and only while the account has none.
- * `credentials` are its salt, parameters and authKey (Athion never has the password). The token
- * is always one Flux registered, whether athion.me's page sends it or Flux's server its hash, so
- * the activity says "from Flux" either way. `forEmail`: the token works only if it is that
- * account's (Flux's server names the account its session is for); otherwise it is left unspent
- * and the answer is "invalid".
+ * Chooses the first password of the commitment's member: once, and only while the account has
+ * none. `commitment` is hex SHA-256 of the credential presented (the caller hashes it);
+ * `credentials` are the new password's salt, parameters and verifiers' digests (Athion never has
+ * the password). The commitment is always one Flux registered, whether athion.me's page or Flux's
+ * server presents the credential, so the activity says "from Flux" either way. `forEmail`: it works
+ * only if it is that account's (Flux's server names the account its session is for); otherwise it
+ * is left as it was and the answer is "invalid". Used, the commitment is deleted.
  */
-export async function chooseFirstPassword(tokenHash: string, credentials: Credentials, forEmail?: string): Promise<FirstPassword> {
+export async function chooseFirstPassword(commitment: string, credentials: Credentials, forEmail?: string): Promise<FirstPassword> {
   const password = await credentialColumns(credentials);
   return db.transaction(async (tx): Promise<FirstPassword> => {
     const now = new Date();
@@ -302,12 +309,11 @@ export async function chooseFirstPassword(tokenHash: string, credentials: Creden
         ? undefined
         : inArray(passwordResetTokens.userId, tx.select({ id: users.id }).from(users).where(eq(users.email, forEmail)));
     const [token] = await tx
-      .update(passwordResetTokens)
-      .set({ usedAt: now })
-      .where(and(usableToken(tokenHash, now), owner))
+      .delete(passwordResetTokens)
+      .where(and(usableToken(commitment, now), owner))
       .returning({ userId: passwordResetTokens.userId });
     if (!token) return { ok: false, reason: "invalid" };
-    // The token is spent either way: an account that has a password never takes one from it.
+    // The commitment is gone either way: an account that has a password never takes one from it.
     const [set] = await tx
       .update(users)
       .set({ ...password, updatedAt: now })

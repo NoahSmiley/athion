@@ -3,16 +3,16 @@ import { checkAppStatusAttempt } from "@/lib/rate-limit";
 import { bodyOf, json, readClientAddress, refusals, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, clientAddress? } from Flux's server: whether the account's DM vault is still the
- * one Flux's computers hold, without a password. Flux asks for a session of that account (it
- * learned the email from its own session) on every start, reconnect and every 10 minutes, so that
- * after a reset by email every computer still holding the keys asks for the new password before
- * anything is lost. Only metadata: the epoch moves on, and the vault goes, whenever the password
- * is replaced without the old one.
+ * POST { email, clientAddress? } from Flux's server: the account's vault epoch and whether a vault
+ * is stored, without a password. Flux asks for a session of that account (it learned the email
+ * from its own session) on every start, reconnect and every 10 minutes, and before a sign-in that
+ * doesn't use the password, so every computer learns that the vault was dropped (a password
+ * change, a reset, the upgrade) and asks for the new password before anything is lost.
  *
- * 200 `{ epoch, vault }` (vault: whether one is stored); 404 `{ reason: "unknown" }` for no account
- * with that email; 400 `{ reason: "bad_request" }`; 401 `{ reason: "app_secret" }`; 429
- * `{ reason: "busy" }` (rate-limit.ts, checkAppStatusAttempt).
+ * 200 `{ epoch, vault }` (vault: whether one is stored); an email Athion doesn't know answers the
+ * same as an account that never had a vault, 200 `{ epoch: 0, vault: false }`; 400
+ * `{ reason: "bad_request" }`; 401 `{ reason: "app_secret" }`; 429 `{ reason: "busy" }`
+ * (rate-limit.ts, checkAppStatusAttempt).
  */
 export async function POST(request: Request) {
   const refused = withoutFluxSecret(request);
@@ -26,6 +26,5 @@ export async function POST(request: Request) {
   if (!limit.ok) return refusals.busy(limit.retryAfterMs);
 
   const account = await findAccount(email);
-  if (!account) return json({ error: "No account has that email.", reason: "unknown" }, 404);
-  return json({ epoch: account.dmVaultEpoch, vault: account.dmVault !== null });
+  return json({ epoch: account?.dmVaultEpoch ?? 0, vault: !!account?.dmVault });
 }

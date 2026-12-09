@@ -5,7 +5,6 @@ import { users } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
 import { ProfileForm } from "./profile-form";
 import { PasswordForm } from "./password-form";
-import { CspGuard } from "@/components/password/csp-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +18,7 @@ export default async function SettingsPage() {
       displayName: users.displayName,
       email: users.email,
       passwordHash: users.passwordHash,
-      authKeyHash: users.authKeyHash,
+      webAuthKeyHash: users.webAuthKeyHash,
     })
     .from(users)
     .where(eq(users.id, me.id))
@@ -47,8 +46,7 @@ export default async function SettingsPage() {
       </table>
 
       <h2 id="password" style={{ marginTop: 32 }}>Password</h2>
-      <CspGuard />
-      {u.passwordHash || u.authKeyHash ? (
+      {u.passwordHash || u.webAuthKeyHash ? (
         <PasswordForm email={u.email} username={u.username} />
       ) : (
         <p className="muted">

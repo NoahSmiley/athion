@@ -1,7 +1,8 @@
 "use client";
 
 // A member who joined with a setup code has no password until they choose one. The app they
-// joined in keeps a token for that and opens athion.me with it in the address's fragment
+// joined in holds a credential for that (hex SHA-256 of a token it keeps; Athion keeps only the
+// hash of the credential) and opens athion.me with the credential in the address's fragment
 // (#first=… on the confirm page, #t=… on /auth/password): browsers never send a fragment to a
 // server, so it reaches no log. These read it once, take it out of the address bar, and use it
 // (api/auth/password/first).

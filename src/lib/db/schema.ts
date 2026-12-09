@@ -7,19 +7,22 @@ export const users = pgTable("users", {
   username: text("username").unique(),
   /**
    * bcrypt of the password, only for an account that hasn't signed in on athion.me since Athion
-   * stopped receiving passwords (migration 0022). Its next sign-in replaces it with auth_key_hash.
-   * Null as well for an account the owner added, until its member chooses a password.
+   * stopped receiving passwords (migration 0022). Its one-time upgrade, which chooses a new
+   * password, replaces it with the two verifiers below. Null as well for an account the owner
+   * added, until its member chooses a password.
    */
   passwordHash: text("password_hash"),
   /** The account's Argon2id salt, 16 bytes base64url (lib/auth/kdf.ts). */
   kdfSalt: text("kdf_salt"),
   /** Its Argon2id parameters, JSON {"alg":"argon2id","m":…,"t":…,"p":…}. */
   kdfParams: text("kdf_params"),
-  /** scrypt of the authKey the password derives (lib/auth/auth-key.ts). Athion never has the password. */
-  authKeyHash: text("auth_key_hash"),
+  /** scrypt of SHA-256 of the webKey: what athion.me's sign-in checks (lib/auth/auth-key.ts). */
+  webAuthKeyHash: text("web_auth_key_hash"),
+  /** scrypt of SHA-256 of the fluxKey: what Flux's routes check. Athion never has the password. */
+  fluxAuthKeyHash: text("flux_auth_key_hash"),
   /** Flux's DM vault, sealed with a key only the password derives. Opaque to Athion. */
   dmVault: text("dm_vault"),
-  /** Bumped, with dm_vault cleared, whenever the password is replaced without the old one. */
+  /** How many times the vault was dropped: on every password change, reset and upgrade (not on a key change). */
   dmVaultEpoch: integer("dm_vault_epoch").notNull().default(0),
   dmVaultUpdatedAt: timestamp("dm_vault_updated_at", { withTimezone: true }),
   displayName: text("display_name"),
@@ -29,9 +32,10 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check("users_kdf_check", sql`(${t.kdfSalt} is null) = (${t.kdfParams} is null)`),
-  check("users_auth_key_check", sql`${t.authKeyHash} is null or ${t.kdfSalt} is not null`),
-  check("users_one_password_check", sql`${t.passwordHash} is null or ${t.authKeyHash} is null`),
-  check("users_dm_vault_check", sql`${t.dmVault} is null or ${t.authKeyHash} is not null`),
+  check("users_verifiers_check", sql`(${t.webAuthKeyHash} is null) = (${t.fluxAuthKeyHash} is null)`),
+  check("users_auth_key_check", sql`${t.webAuthKeyHash} is null or ${t.kdfSalt} is not null`),
+  check("users_one_password_check", sql`${t.passwordHash} is null or ${t.webAuthKeyHash} is null`),
+  check("users_dm_vault_check", sql`${t.dmVault} is null or ${t.fluxAuthKeyHash} is not null`),
 ]);
 
 export const inviteCodes = pgTable("invite_codes", {

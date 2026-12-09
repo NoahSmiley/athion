@@ -58,13 +58,17 @@ export async function keysFor(login: string, password: string) {
   return derive(password, salt, kdf);
 }
 
-/** A new password's salt (fresh), parameters (the issued ones), authKey and unlockKey. */
+/**
+ * A new password as athion.me's routes take it: a fresh salt, the issued parameters, its webKey
+ * (as `authKey`) and the hash of its fluxKey (`fluxKeyHash`, so Flux's verifier is set without
+ * the fluxKey ever reaching athion.me).
+ */
 export async function newPasswordKeys(password: string) {
-  const { ISSUED_KDF, newSalt } = await kdfModule();
+  const { ISSUED_KDF, keyHash, newSalt } = await kdfModule();
   const salt = newSalt();
   const kdf: Kdf = { ...ISSUED_KDF };
   const keys = await derive(password, salt, kdf);
-  return { credentials: { salt, kdf, authKey: keys.authKey }, unlockKey: keys.unlockKey };
+  return { credentials: { salt, kdf, authKey: keys.webKey, fluxKeyHash: await keyHash(keys.fluxKey) }, unlockKey: keys.unlockKey };
 }
 
 let common: Promise<Set<string>> | null = null;
@@ -101,32 +105,25 @@ export async function checkNewPassword(password: string, owner: PasswordOwner): 
 }
 
 /**
- * Signs in on athion.me: derives the authKey and sends it. An account from before Athion stopped
- * receiving passwords answers 409 once; the password is then sent this one time, and the account
- * moves over. The reply's body on success, or a PasswordError with the message to show.
+ * Signs in on athion.me: derives the webKey and sends it. "upgrade": the account is from before
+ * Athion stopped receiving passwords, and its member must choose a new password (upgradeSignIn).
+ * Otherwise signed in, or a PasswordError with the message to show.
  */
-export async function signIn(login: string, password: string): Promise<Record<string, unknown>> {
-  const { authKey } = await keysFor(login, password);
-  let r = await postJson("/api/auth/login", { login, authKey });
-  if (r.status === 409 && r.body?.upgrade) r = await postJson("/api/auth/login", { login, authKey, password });
+export async function signIn(login: string, password: string): Promise<"signed-in" | "upgrade"> {
+  const { webKey } = await keysFor(login, password);
+  const r = await postJson("/api/auth/login", { login, authKey: webKey });
+  if (r.status === 409 && r.body?.upgrade) return "upgrade";
   if (!r.ok) throw new PasswordError(String(r.body?.error ?? "Couldn't sign in."), r.status, r.body);
-  return r.body ?? {};
+  return "signed-in";
 }
 
-/** Seals the vault anew: opened with the old password's key, sealed with the new one's. Null if there is none. */
-export async function rewrapVault(dmVault: string | null, oldKey: CryptoKey, newKey: CryptoKey): Promise<string | null> {
-  if (!dmVault) return null;
-  const { openVault, sealVault, VaultWontOpen } = await kdfModule();
-  let v: Uint8Array;
-  try {
-    v = await openVault(dmVault, oldKey);
-  } catch (e) {
-    if (e instanceof VaultWontOpen) throw new PasswordError("That isn't your current password.");
-    throw e;
-  }
-  try {
-    return await sealVault(v, newKey);
-  } finally {
-    v.fill(0);
-  }
+/**
+ * The one-time upgrade: the old password goes to Athion this once, to be checked against its old
+ * hash; the new one (already checked against the rules, and different from the old) stays here,
+ * and Athion gets only its salt, parameters, webKey and fluxKey's hash.
+ */
+export async function upgradeSignIn(login: string, oldPassword: string, newPassword: string): Promise<void> {
+  const { credentials } = await newPasswordKeys(newPassword);
+  const r = await postJson("/api/auth/login", { login, password: oldPassword, ...credentials });
+  if (!r.ok) throw new PasswordError(String(r.body?.error ?? "Couldn't sign in."), r.status, r.body);
 }

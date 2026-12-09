@@ -8,9 +8,9 @@ export default function PrivacyPage() {
       <ul>
         <li>Account email, username, display name, role, and invite metadata.</li>
         <li>
-          Not your password: your browser or app turns it into a key before sending anything, and Athion keeps only a
-          slow hash of that key, with the salt and settings it was made with. Accounts that haven&apos;t signed in since
-          this changed keep a hash of the password itself until their next sign-in.
+          Not your password: your browser or app turns it into keys before sending anything (one for athion.me, one for
+          Flux), and Athion keeps only a slow hash of each, with the salt and settings they were made with. Accounts that
+          haven&apos;t signed in since this changed keep a hash of the old password until they choose a new one.
         </li>
         <li>Flux&apos;s locked key store for your messages, which only your password opens; Athion can&apos;t open it.</li>
         <li>A mapping between an Athion account and its Prime/Jellyfin account.</li>

@@ -1,17 +1,20 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { verifyPassword } from "./password";
-import { burnAuthKeyCheck, fakeSalt, hashAuthKey, normalizeLogin, verifyAuthKey } from "./auth-key";
-import { ISSUED_KDF, deriveRaw, isAuthKey, isSalt, kdfJson, parseKdf, readAuthKey, toB64u, type Kdf } from "./kdf";
+import { burnKeyCheck, digestOfKey, fakeSalt, normalizeLogin, verifierFromDigest, verifyKey } from "./auth-key";
+import { ISSUED_KDF, isAuthKey, isSalt, kdfJson, parseKdf, readKeyHash, type Kdf } from "./kdf";
 
 // Accounts as the password design sees them (docs/PASSWORD_VAULT.md). An account is in one of
 // three states:
-// - "keyed": it has kdf_salt, kdf_params and auth_key_hash; signing in takes the authKey.
-// - "legacy": it still has a bcrypt password_hash from before. Its next sign-in on athion.me sends
-//   the password once more, which upgrades it; until then nothing else can sign it in.
+// - "keyed": salt, parameters and two verifiers, one per audience: athion.me's pages present the
+//   webKey, the Flux app (through Flux's server) the fluxKey. Each audience's routes check only
+//   its own verifier.
+// - "legacy": a bcrypt password_hash from before. Its one-time upgrade on athion.me checks the old
+//   password and sets a new one; until then nothing signs it in.
 // - "none": no password at all (the owner added it and its member hasn't chosen one).
+
+export type Audience = "web" | "flux";
 
 export type Account = {
   id: string;
@@ -22,7 +25,8 @@ export type Account = {
   passwordHash: string | null;
   kdfSalt: string | null;
   kdfParams: string | null;
-  authKeyHash: string | null;
+  webAuthKeyHash: string | null;
+  fluxAuthKeyHash: string | null;
   dmVault: string | null;
   dmVaultEpoch: number;
 };
@@ -36,18 +40,22 @@ const columns = {
   passwordHash: users.passwordHash,
   kdfSalt: users.kdfSalt,
   kdfParams: users.kdfParams,
-  authKeyHash: users.authKeyHash,
+  webAuthKeyHash: users.webAuthKeyHash,
+  fluxAuthKeyHash: users.fluxAuthKeyHash,
   dmVault: users.dmVault,
   dmVaultEpoch: users.dmVaultEpoch,
 };
 
 export const stateOf = (a: Account): "keyed" | "legacy" | "none" =>
-  a.authKeyHash ? "keyed" : a.passwordHash ? "legacy" : "none";
+  a.webAuthKeyHash && a.fluxAuthKeyHash ? "keyed" : a.passwordHash ? "legacy" : "none";
+
+const verifierOf = (a: Account, audience: Audience) => (audience === "web" ? a.webAuthKeyHash : a.fluxAuthKeyHash);
+const verifierColumn = (audience: Audience) => (audience === "web" ? users.webAuthKeyHash : users.fluxAuthKeyHash);
 
 /** The longest login taken (an email can be 254 characters). */
 const MAX_LOGIN = 320;
 
-/** A login from a request: trimmed and lowercased, or null if it isn't one. */
+/** A login from a request, normalized (auth-key.ts, normalizeLogin), or null if it isn't one. */
 export function readLogin(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const login = normalizeLogin(value);
@@ -67,27 +75,16 @@ export async function findAccountById(id: string): Promise<Account | null> {
 }
 
 /**
- * The salt and parameters to derive with for `login` (normalized). A keyed account gets its own.
- * A legacy account gets a random salt, stored the first time it is asked for, which its upgrade
- * then keeps. Anyone else, an unknown login included, gets fakeSalt(login) with the issued
- * parameters: the same shape, the same from one ask to the next.
+ * The salt and parameters to derive with for `login` (normalized). A keyed account gets its own;
+ * anyone else (an unknown login, an account from before, one without a password) gets
+ * fakeSalt(login) with the issued parameters: the same shape, the same from one ask to the next,
+ * and nothing written.
  */
 export async function prelogin(login: string): Promise<{ salt: string; kdf: Kdf }> {
   const a = await findAccount(login);
-  if (a && a.kdfSalt && a.kdfParams && stateOf(a) !== "none") {
+  if (a && stateOf(a) === "keyed" && a.kdfSalt) {
     const kdf = parseKdf(a.kdfParams);
     if (kdf) return { salt: a.kdfSalt, kdf };
-  }
-  if (a && stateOf(a) === "legacy") {
-    const salt = toB64u(randomBytes(16));
-    await db
-      .update(users)
-      .set({ kdfSalt: salt, kdfParams: kdfJson(ISSUED_KDF) })
-      .where(and(eq(users.id, a.id), isNull(users.kdfSalt), isNull(users.authKeyHash)));
-    // Two asks at once: whichever stored first is the salt.
-    const [now] = await db.select({ kdfSalt: users.kdfSalt, kdfParams: users.kdfParams }).from(users).where(eq(users.id, a.id));
-    const kdf = parseKdf(now?.kdfParams);
-    if (now?.kdfSalt && kdf) return { salt: now.kdfSalt, kdf };
   }
   return { salt: fakeSalt(login), kdf: { ...ISSUED_KDF } };
 }
@@ -95,143 +92,125 @@ export async function prelogin(login: string): Promise<{ salt: string; kdf: Kdf 
 export type KeyCheck = { ok: true; account: Account } | { ok: false; reason: "invalid" | "upgrade" };
 
 /**
- * Checks an authKey for an account (null: none by that login). A legacy account answers "upgrade"
- * (only a sign-in on athion.me, with the password once, can move it over). No account, an account
+ * Checks a key against one audience's verifier (null account: none by that login). A legacy
+ * account answers "upgrade" (only the upgrade on athion.me moves it over). No account, an account
  * without a password, and a wrong key all answer "invalid", after the same scrypt's worth of time.
  */
-export async function checkAuthKey(account: Account | null, authKey: string): Promise<KeyCheck> {
+export async function checkKey(account: Account | null, key: string, audience: Audience): Promise<KeyCheck> {
   if (account && stateOf(account) === "legacy") return { ok: false, reason: "upgrade" };
   if (!account || stateOf(account) === "none") {
-    await burnAuthKeyCheck();
+    await burnKeyCheck();
     return { ok: false, reason: "invalid" };
   }
-  return (await verifyAuthKey(authKey, account.authKeyHash)) ? { ok: true, account } : { ok: false, reason: "invalid" };
+  return (await verifyKey(key, verifierOf(account, audience))) ? { ok: true, account } : { ok: false, reason: "invalid" };
 }
-
-export type Upgrade = { ok: true; account: Account } | { ok: false; reason: "invalid" | "mismatch" };
 
 /**
- * A legacy account's sign-in, with the password sent once alongside the authKey: bcrypt checks the
- * password, Athion derives the authKey from it itself with the salt the pre-login stored, and only
- * if that is the authKey sent does it keep its hash and drop the bcrypt one. A client that sent an
- * authKey of something else ("mismatch") can't leave the account with a key its password doesn't
- * derive. After this, Athion never sees the password again.
+ * A new password as one audience sends it: the salt and parameters, its own key (`authKey`) and
+ * the other audience's key hash (athion.me's pages send `fluxKeyHash`, Flux sends `webKeyHash`).
+ * Held as the two SHA-256 digests the verifiers are made from.
  */
-export async function upgradeLegacy(account: Account, authKey: string, password: string): Promise<Upgrade> {
-  if (stateOf(account) !== "legacy" || !account.passwordHash) return { ok: false, reason: "invalid" };
-  if (!(await verifyPassword(password, account.passwordHash))) return { ok: false, reason: "invalid" };
-  if (!account.kdfSalt || !parseKdf(account.kdfParams)) return { ok: false, reason: "mismatch" };
-  const derived = await deriveRaw(password, account.kdfSalt, account.kdfParams);
-  const sent = readAuthKey(authKey);
-  const same = !!sent && timingSafeEqual(derived.authKey, sent);
-  derived.master.fill(0);
-  derived.unlockKey.fill(0);
-  if (!same) return { ok: false, reason: "mismatch" };
+export type Credentials = { salt: string; kdf: Kdf; webDigest: Uint8Array; fluxDigest: Uint8Array };
 
-  const authKeyHash = await hashAuthKey(authKey);
-  const [done] = await db
-    .update(users)
-    .set({ authKeyHash, passwordHash: null, updatedAt: new Date() })
-    .where(
-      and(
-        eq(users.id, account.id),
-        eq(users.passwordHash, account.passwordHash),
-        eq(users.kdfSalt, account.kdfSalt),
-        isNull(users.authKeyHash),
-      ),
-    )
-    .returning({ id: users.id });
-  if (!done) {
-    // Upgraded at the same moment by another sign-in, with the same password and salt: check as keyed.
-    const fresh = await findAccountById(account.id);
-    if (fresh && stateOf(fresh) === "keyed" && (await verifyAuthKey(authKey, fresh.authKeyHash))) return { ok: true, account: fresh };
-    return { ok: false, reason: "invalid" };
-  }
-  return { ok: true, account: (await findAccountById(account.id))! };
-}
-
-/** A new password's salt, parameters and authKey, as a page or app sends them. */
-export type Credentials = { salt: string; kdf: Kdf; authKey: string };
-
-/** Credentials from a request body, or why not: each must be well formed, and the parameters within the floor and ceiling. */
-export function readCredentials(body: unknown): { ok: true; credentials: Credentials } | { ok: false; error: string } {
+/** Credentials from a request body sent by `audience`, or why not. */
+export function readCredentials(body: unknown, audience: Audience): { ok: true; credentials: Credentials } | { ok: false; error: string } {
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   if (!isSalt(b.salt)) return { ok: false, error: "salt must be 16 bytes in base64url." };
   const kdf = parseKdf(b.kdf);
   if (!kdf || typeof b.kdf !== "object") return { ok: false, error: "kdf must be Argon2id parameters within Athion's floor and ceiling." };
   if (!isAuthKey(b.authKey)) return { ok: false, error: "authKey must be 32 bytes in base64url." };
-  return { ok: true, credentials: { salt: b.salt, kdf, authKey: b.authKey } };
+  const otherName = audience === "web" ? "fluxKeyHash" : "webKeyHash";
+  const other = readKeyHash(b[otherName]);
+  if (!other) return { ok: false, error: `${otherName} must be 32 bytes in base64url.` };
+  const own = digestOfKey(b.authKey);
+  return {
+    ok: true,
+    credentials: { salt: b.salt, kdf, webDigest: audience === "web" ? own : other, fluxDigest: audience === "flux" ? own : other },
+  };
 }
 
-/** The columns that set a password from credentials; the bcrypt hash, if any, goes. */
+/** The columns that set a password from credentials: salt, parameters, both verifiers; any bcrypt hash goes. */
 export async function credentialColumns(c: Credentials) {
-  return { kdfSalt: c.salt, kdfParams: kdfJson(c.kdf), authKeyHash: await hashAuthKey(c.authKey), passwordHash: null };
+  return {
+    kdfSalt: c.salt,
+    kdfParams: kdfJson(c.kdf),
+    webAuthKeyHash: await verifierFromDigest(c.webDigest),
+    fluxAuthKeyHash: await verifierFromDigest(c.fluxDigest),
+    passwordHash: null,
+  };
 }
 
 /**
- * The columns that also clear the DM vault and move its epoch on: for a password replaced without
- * the old one (a reset by email, a new setup code at the door). The vault was sealed with a key
- * only the old password derives, so it couldn't be opened anyway; the epoch tells a Flux computer
- * that a vault it made before this is not the account's.
+ * The columns that drop the DM vault: cleared, and the epoch, which counts drops, up by one. On
+ * every password change, reset, upgrade, and setup code claimed over a password: every Flux
+ * computer then moves its keys to a vault under the new password (docs/PASSWORD_VAULT.md).
  */
-export const vaultResetColumns = () => ({
+export const vaultDropColumns = () => ({
   dmVault: null,
   dmVaultEpoch: sql`${users.dmVaultEpoch} + 1`,
   dmVaultUpdatedAt: new Date(),
 });
 
-/** Sets an account's password from credentials, replacing any it had without the old one: the vault goes, the epoch moves. */
+/** Sets an account's password without the old one (a reset by email): new verifiers, the vault dropped. */
 export async function replacePassword(userId: string, c: Credentials): Promise<void> {
   await db
     .update(users)
-    .set({ ...(await credentialColumns(c)), ...vaultResetColumns(), updatedAt: new Date() })
+    .set({ ...(await credentialColumns(c)), ...vaultDropColumns(), updatedAt: new Date() })
     .where(eq(users.id, userId));
 }
 
-export type PasswordChange = { ok: true } | { ok: false; status: number; reason: string; error: string };
+export type PasswordChange = { ok: true; epoch: number } | { ok: false; status: number; reason: string; error: string };
 
 /**
- * Changes a keyed account's password, given that its old authKey checked out against `checkedHash`.
- * The vault, if the account has one, must come rewrapped (`dmVault`, sealed with the new password's
- * unlockKey): it is required then, and refused when there is none. The update only happens while
- * the hash and vault are still the ones checked, so a change racing another, or a vault set
- * meanwhile, is refused rather than leaving a vault the new password can't open.
+ * Changes a keyed account's password, its old key having checked out against `audience`'s
+ * verifier: both verifiers from the new keys, the vault dropped, the epoch up by one (the new
+ * epoch is the answer). Only while that verifier is still the one checked, so of two changes at
+ * once one wins and the other is refused rather than overwriting it.
  */
-export async function changePassword(account: Account, c: Credentials, dmVault: string | null): Promise<PasswordChange> {
-  if (account.dmVault && !dmVault) {
-    return { ok: false, status: 400, reason: "vault_required", error: "The account has a DM vault: send it sealed with the new password." };
-  }
-  if (!account.dmVault && dmVault) {
-    return { ok: false, status: 400, reason: "no_vault", error: "The account has no DM vault to replace." };
-  }
+export async function changePassword(account: Account, c: Credentials, audience: Audience): Promise<PasswordChange> {
+  const checked = verifierOf(account, audience);
   const [done] = await db
     .update(users)
-    .set({
-      ...(await credentialColumns(c)),
-      ...(dmVault ? { dmVault, dmVaultUpdatedAt: new Date() } : {}),
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(users.id, account.id),
-        eq(users.authKeyHash, account.authKeyHash!),
-        account.dmVault ? eq(users.dmVault, account.dmVault) : isNull(users.dmVault),
-      ),
-    )
-    .returning({ id: users.id });
-  if (!done) {
-    return { ok: false, status: 409, reason: "changed", error: "The account changed meanwhile. Start again." };
-  }
-  return { ok: true };
+    .set({ ...(await credentialColumns(c)), ...vaultDropColumns(), updatedAt: new Date() })
+    .where(and(eq(users.id, account.id), checked ? eq(verifierColumn(audience), checked) : sql`false`))
+    .returning({ epoch: users.dmVaultEpoch });
+  if (!done) return { ok: false, status: 409, reason: "changed", error: "The password changed meanwhile. Start again." };
+  return { ok: true, epoch: done.epoch };
 }
 
-export type VaultSet = { ok: true; epoch: number } | { ok: false; reason: "epoch" | "exists" | "invalid"; epoch: number };
+export type Upgrade = { ok: true; account: Account } | { ok: false; reason: "invalid" };
+
+/**
+ * The one-time upgrade of an account from before, on athion.me: bcrypt checks the old password,
+ * and the account takes the NEW password the page derived (salt, parameters, webKey, fluxKeyHash):
+ * both verifiers from the new keys only, the vault dropped (there is none yet) and the epoch up by
+ * one, the bcrypt hash gone. Athion sees the old password this once and never the new one.
+ */
+export async function upgradeLegacy(account: Account, oldPassword: string, c: Credentials): Promise<Upgrade> {
+  if (stateOf(account) !== "legacy" || !account.passwordHash) return { ok: false, reason: "invalid" };
+  if (!(await verifyPassword(oldPassword, account.passwordHash))) return { ok: false, reason: "invalid" };
+  const [done] = await db
+    .update(users)
+    .set({ ...(await credentialColumns(c)), ...vaultDropColumns(), updatedAt: new Date() })
+    .where(and(eq(users.id, account.id), eq(users.passwordHash, account.passwordHash), isNull(users.webAuthKeyHash)))
+    .returning({ id: users.id });
+  if (!done) return { ok: false, reason: "invalid" };
+  return { ok: true, account: (await findAccountById(account.id))! };
+}
+
+export type VaultSet = { ok: true; epoch: number } | { ok: false; reason: "epoch" | "exists" | "changed" | "invalid"; epoch: number };
+
+/** Why a conditional vault write found nothing to write: the flux verifier changed (invalid), or else `fallback`. */
+async function vaultRefusal(account: Account, fallback: (now: Account) => VaultSet): Promise<VaultSet> {
+  const now = await findAccountById(account.id);
+  if (!now || now.fluxAuthKeyHash !== account.fluxAuthKeyHash) return { ok: false, reason: "invalid", epoch: now?.dmVaultEpoch ?? 0 };
+  return fallback(now);
+}
 
 /**
  * Stores a DM vault for a keyed account that has none, if `epoch` is still the account's: Flux's
- * first computer to set up keys (or the first after a reset). Only ever sets one where there is
- * none; only a password change replaces one. The authKey that was checked must still be the
- * account's at the moment of writing.
+ * first computer to set up keys (or the first after a drop). Only ever sets one where there is
+ * none. The fluxKey checked must still be the account's at the moment of writing.
  */
 export async function setVault(account: Account, dmVault: string, epoch: number): Promise<VaultSet> {
   const [done] = await db
@@ -240,17 +219,31 @@ export async function setVault(account: Account, dmVault: string, epoch: number)
     .where(
       and(
         eq(users.id, account.id),
-        eq(users.authKeyHash, account.authKeyHash!),
+        eq(users.fluxAuthKeyHash, account.fluxAuthKeyHash!),
         eq(users.dmVaultEpoch, epoch),
         isNull(users.dmVault),
       ),
     )
     .returning({ epoch: users.dmVaultEpoch });
   if (done) return { ok: true, epoch: done.epoch };
-  const now = await findAccountById(account.id);
-  if (!now || now.authKeyHash !== account.authKeyHash) return { ok: false, reason: "invalid", epoch: now?.dmVaultEpoch ?? 0 };
-  if (now.dmVaultEpoch !== epoch) return { ok: false, reason: "epoch", epoch: now.dmVaultEpoch };
-  return { ok: false, reason: "exists", epoch: now.dmVaultEpoch };
+  return vaultRefusal(account, (now) =>
+    now.dmVaultEpoch !== epoch ? { ok: false, reason: "epoch", epoch: now.dmVaultEpoch } : { ok: false, reason: "exists", epoch: now.dmVaultEpoch },
+  );
+}
+
+/**
+ * Replaces the vault with one holding a new V (a key change: removing a computer, starting over),
+ * as a compare-and-swap on the stored vault: only while it is still `current`. The epoch stays:
+ * it counts drops, and a key change is no drop (docs/PASSWORD_VAULT.md, "The vault and its epoch").
+ */
+export async function replaceVault(account: Account, dmVault: string, current: string): Promise<VaultSet> {
+  const [done] = await db
+    .update(users)
+    .set({ dmVault, dmVaultUpdatedAt: new Date() })
+    .where(and(eq(users.id, account.id), eq(users.fluxAuthKeyHash, account.fluxAuthKeyHash!), eq(users.dmVault, current)))
+    .returning({ epoch: users.dmVaultEpoch });
+  if (done) return { ok: true, epoch: done.epoch };
+  return vaultRefusal(account, (now) => ({ ok: false, reason: "changed", epoch: now.dmVaultEpoch }));
 }
 
 /** How an account is named to an app: as Athion sign-in always has. */

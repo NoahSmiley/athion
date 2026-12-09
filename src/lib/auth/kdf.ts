@@ -6,11 +6,15 @@ import { argon2id } from "hash-wasm";
 // WebAssembly (which is why the pages that use it need CSP 'wasm-unsafe-eval').
 //
 //   master    = Argon2id(NFKC(password), salt, m, t, p, 32 bytes), version 0x13
-//   authKey   = HKDF-SHA256(master, salt = empty, info = "athion-auth-v1", 32)      leaves the device
-//   unlockKey = HKDF-SHA256(master, salt = empty, info = "athion-dm-unlock-v1", 32) never leaves it
+//   webKey    = HKDF-SHA256(master, salt = empty, info = "athion-auth-web-v1", 32)   athion.me's pages, to athion.me
+//   fluxKey   = HKDF-SHA256(master, salt = empty, info = "athion-auth-flux-v1", 32)  the Flux app, through Flux's server
+//   unlockKey = HKDF-SHA256(master, salt = empty, info = "athion-dm-unlock-v1", 32) never leaves the computer
 //
-// authKey is the only thing derived from the password that a server ever receives. unlockKey is
-// an AES-256-GCM key that opens the DM vault, which only the Flux app uses.
+// webKey and fluxKey are the only things derived from the password that a server ever receives,
+// each by one audience only, so neither can sign in as the member with the other. Setting a
+// password for the other audience takes its key's hash (keyHash: SHA-256 of the 32 bytes) instead
+// of the key. unlockKey is an AES-256-GCM key that opens the DM vault, which only the Flux app uses.
+// ("athion-auth-v1", a single key for both, is retired.)
 
 /** Argon2id parameters: memory in KiB, iterations, lanes. */
 export type Kdf = { alg: "argon2id"; m: number; t: number; p: number };
@@ -26,7 +30,8 @@ export const ISSUED_KDF: Readonly<Kdf> = Object.freeze({ alg: "argon2id", m: 131
 export const KDF_FLOOR = Object.freeze({ m: 65536, t: 3, p: 1 });
 export const KDF_CEILING = Object.freeze({ m: 1048576, t: 10, p: 4 });
 
-export const AUTH_INFO = "athion-auth-v1";
+export const WEB_INFO = "athion-auth-web-v1";
+export const FLUX_INFO = "athion-auth-flux-v1";
 export const UNLOCK_INFO = "athion-dm-unlock-v1";
 export const VAULT_AAD = "athion-dm-vault-v1";
 
@@ -72,9 +77,20 @@ const bytesOf = (value: unknown, length: number): Uint8Array<ArrayBuffer> | null
 export const readSalt = (value: unknown) => bytesOf(value, 16);
 export const isSalt = (value: unknown): value is string => readSalt(value) !== null;
 
-/** An authKey as it travels: 32 bytes, base64url without padding (43 characters). */
+/** A key (webKey or fluxKey, sent as `authKey`) as it travels: 32 bytes, base64url without padding (43 characters). */
 export const readAuthKey = (value: unknown) => bytesOf(value, 32);
 export const isAuthKey = (value: unknown): value is string => readAuthKey(value) !== null;
+
+/** A key's hash (webKeyHash, fluxKeyHash) as it travels: SHA-256 of the key's 32 bytes, base64url (43 characters). */
+export const readKeyHash = readAuthKey;
+export const isKeyHash = isAuthKey;
+
+/** The hash of a key, as sent to set a password for the other audience: base64url(SHA-256(the key's 32 bytes)). */
+export async function keyHash(key: string): Promise<string> {
+  const bytes = readAuthKey(key);
+  if (!bytes) throw new Error("not a key");
+  return toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
 
 const isWhole = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n);
 
@@ -143,14 +159,17 @@ export async function deriveRaw(password: string, salt: string, kdf: unknown) {
   const saltBytes = readSalt(salt);
   if (!params || !saltBytes) throw new KdfRefused();
   const master = await argon2Master(password, saltBytes, params);
-  const authKey = await hkdf32(master, AUTH_INFO);
+  const webKey = await hkdf32(master, WEB_INFO);
+  const fluxKey = await hkdf32(master, FLUX_INFO);
   const unlockKey = await hkdf32(master, UNLOCK_INFO);
-  return { master, authKey, unlockKey };
+  return { master, webKey, fluxKey, unlockKey };
 }
 
 export type DerivedKeys = {
-  /** What is sent to sign in, base64url. */
-  authKey: string;
+  /** What athion.me's pages send to athion.me (as `authKey`), base64url. */
+  webKey: string;
+  /** What the Flux app sends, through Flux's server (as `authKey`), base64url. */
+  fluxKey: string;
   /** Opens and seals the DM vault. Not extractable: the page can use it, never read it. */
   unlockKey: CryptoKey;
 };
@@ -159,11 +178,9 @@ export type DerivedKeys = {
 export async function deriveKeys(password: string, salt: string, kdf: unknown): Promise<DerivedKeys> {
   const raw = await deriveRaw(password, salt, kdf);
   const unlockKey = await crypto.subtle.importKey("raw", raw.unlockKey, "AES-GCM", false, ["encrypt", "decrypt"]);
-  const authKey = toB64u(raw.authKey);
-  raw.master.fill(0);
-  raw.unlockKey.fill(0);
-  raw.authKey.fill(0);
-  return { authKey, unlockKey };
+  const keys = { webKey: toB64u(raw.webKey), fluxKey: toB64u(raw.fluxKey), unlockKey };
+  for (const bytes of [raw.master, raw.webKey, raw.fluxKey, raw.unlockKey]) bytes.fill(0);
+  return keys;
 }
 
 // The DM vault: "v1." + b64u(iv, 12 bytes) + "." + b64u(AES-256-GCM(unlockKey, iv, V, aad)), V being 32 bytes.

@@ -19,6 +19,7 @@ import {
   isDmVault,
   isSalt,
   kdfJson,
+  keyHash,
   newSalt,
   openVault,
   parseKdf,
@@ -27,17 +28,34 @@ import {
   toB64u,
 } from "./kdf";
 
-type Vector = { password: string; salt: string; kdf: { alg: string; m: number; t: number; p: number }; master: string; authKey: string; unlockKey: string };
+type Vector = {
+  password: string;
+  salt: string;
+  kdf: { alg: string; m: number; t: number; p: number };
+  master: string;
+  fluxKey: string;
+  fluxKeyHash: string;
+  webKey: string;
+  webKeyHash: string;
+  unlockKey: string;
+};
+// The shared vectors: Flux, FluxKit and athion.me check the same file, byte for byte.
 const vectors: Vector[] = JSON.parse(readFileSync(new URL("./kdf.vectors.json", import.meta.url), "utf8"));
 
-test("every vector: Argon2id master, then authKey and unlockKey by HKDF, byte for byte", async () => {
+test("every vector: Argon2id master, then webKey, fluxKey and unlockKey by HKDF, and the key hashes, byte for byte", async () => {
   assert.equal(vectors.length, 4);
   for (const v of vectors) {
+    const at = `${v.password} m=${v.kdf.m}`;
     const master = await argon2Master(v.password, readSalt(v.salt)!, v.kdf);
-    assert.equal(toB64u(master), v.master, `master, ${v.password} m=${v.kdf.m}`);
-    assert.equal(toB64u(await hkdf32(master, "athion-auth-v1")), v.authKey, `authKey, ${v.password} m=${v.kdf.m}`);
-    assert.equal(toB64u(await hkdf32(master, "athion-dm-unlock-v1")), v.unlockKey, `unlockKey, ${v.password} m=${v.kdf.m}`);
+    assert.equal(toB64u(master), v.master, `master, ${at}`);
+    assert.equal(toB64u(await hkdf32(master, "athion-auth-web-v1")), v.webKey, `webKey, ${at}`);
+    assert.equal(toB64u(await hkdf32(master, "athion-auth-flux-v1")), v.fluxKey, `fluxKey, ${at}`);
+    assert.equal(toB64u(await hkdf32(master, "athion-dm-unlock-v1")), v.unlockKey, `unlockKey, ${at}`);
+    assert.equal(await keyHash(v.webKey), v.webKeyHash, `webKeyHash, ${at}`);
+    assert.equal(await keyHash(v.fluxKey), v.fluxKeyHash, `fluxKeyHash, ${at}`);
+    assert.notEqual(v.webKey, v.fluxKey, "one key per audience");
   }
+  await assert.rejects(keyHash("not a key"));
 });
 
 test("deriveRaw and deriveKeys give the vectors' keys for parameters within the floor, and refuse the one below it", async () => {
@@ -48,10 +66,12 @@ test("deriveRaw and deriveKeys give the vectors' keys for parameters within the 
       continue;
     }
     const raw = await deriveRaw(v.password, v.salt, v.kdf);
-    assert.equal(toB64u(raw.authKey), v.authKey);
+    assert.equal(toB64u(raw.webKey), v.webKey);
+    assert.equal(toB64u(raw.fluxKey), v.fluxKey);
     assert.equal(toB64u(raw.unlockKey), v.unlockKey);
     const keys = await deriveKeys(v.password, v.salt, v.kdf);
-    assert.equal(keys.authKey, v.authKey);
+    assert.equal(keys.webKey, v.webKey);
+    assert.equal(keys.fluxKey, v.fluxKey);
     assert.equal(keys.unlockKey.extractable, false, "the unlockKey can be used, never read");
     assert.deepEqual(keys.unlockKey.usages.sort(), ["decrypt", "encrypt"]);
   }
@@ -60,12 +80,13 @@ test("deriveRaw and deriveKeys give the vectors' keys for parameters within the 
 test("the password is NFKC-normalized and never trimmed", async () => {
   const salt = vectors[0].salt;
   const kdf = vectors[0].kdf;
-  // "ﬁ" (U+FB01) is "fi" under NFKC; a precomposed and a decomposed "é" are the same password.
+  // "ﬁ" (U+FB01) is "fi" under NFKC; a precomposed and a decomposed "e" with acute are the same password.
   const a = await deriveKeys("ﬁne étude here", salt, kdf);
   const b = await deriveKeys("fine étude here", salt, kdf);
-  assert.equal(a.authKey, b.authKey);
+  assert.equal(a.webKey, b.webKey);
+  assert.equal(a.fluxKey, b.fluxKey);
   const spaced = await deriveKeys(" fine étude here ", salt, kdf);
-  assert.notEqual(spaced.authKey, a.authKey);
+  assert.notEqual(spaced.webKey, a.webKey);
 });
 
 test("parameters below the floor or above the ceiling are refused, one at a time", () => {
@@ -101,7 +122,7 @@ test("parameters are stored as exactly four keys, and read back from that JSON",
   assert.equal(parseKdf("{not json"), null);
 });
 
-test("salts and authKeys travel as canonical base64url of 16 and 32 bytes", () => {
+test("salts, keys and key hashes travel as canonical base64url of 16 and 32 bytes", () => {
   for (let i = 0; i < 50; i++) {
     const salt = newSalt();
     assert.match(salt, /^[A-Za-z0-9_-]{22}$/);
@@ -113,9 +134,9 @@ test("salts and authKeys travel as canonical base64url of 16 and 32 bytes", () =
   assert.ok(!isSalt("AAECAwQFBgcICQoLDA0ODw=="), "no padding");
   assert.ok(!isSalt("AAECAwQFBgcICQoLDA0OD+"), "base64url, not base64");
   assert.ok(!isSalt("AAECAwQFBgcICQoLDA0O"), "15 bytes");
-  for (const v of vectors) assert.ok(isAuthKey(v.authKey));
+  for (const v of vectors) for (const k of [v.webKey, v.fluxKey, v.webKeyHash, v.fluxKeyHash]) assert.ok(isAuthKey(k));
   assert.ok(!isAuthKey(vectors[0].salt));
-  assert.ok(!isAuthKey(vectors[0].authKey.slice(0, 42)));
+  assert.ok(!isAuthKey(vectors[0].webKey.slice(0, 42)));
   assert.ok(!isAuthKey(null) && !isAuthKey(42) && !isAuthKey(["x"]));
   assert.equal(fromB64u("A"), null);
 });

@@ -3,10 +3,10 @@ import { and, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
-import { checkAuthKey, findAccount, findAccountById, readLogin, stateOf, upgradeLegacy } from "@/lib/auth/accounts";
+import { checkKey, findAccount, findAccountById, readLogin, stateOf } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { REAUTH_MAX_ATTEMPTS, fromThisSite, isCode } from "@/lib/ide-auth";
-import { checkPasswordAttempt } from "@/lib/rate-limit";
+import { checkPasswordAttempt, recordPasswordFailure } from "@/lib/rate-limit";
 
 const reply = (body: Record<string, unknown>, status = 200, headers?: Record<string, string>) =>
   NextResponse.json(body, { status, headers });
@@ -19,21 +19,20 @@ const tooManyWrong = () =>
 
 /**
  * POST { code, authKey, email? }: confirms a re-auth code with the account's password, as the
- * authKey the page derived from it (with the salt POST /api/auth/prelogin gives); Athion never
- * receives the password. This is the only way a re-auth code is completed; approve refuses them.
- * Signed in, the key is checked for the signed-in account and `email` is ignored. Signed out, it
- * is checked for the account with `email` (an email or a username), so the person types their
- * password once rather than signing in and then confirming. Either way the browser's session is
- * left as it was.
+ * webKey the page derived from it (with the salt POST /api/auth/prelogin gives), checked against
+ * the web verifier; Athion never receives the password. This is the only way a re-auth code is
+ * completed; approve refuses them. Signed in, the key is checked for the signed-in account and
+ * `email` is ignored. Signed out, it is checked for the account with `email` (an email or a
+ * username), so the person types their password once rather than signing in and then confirming.
+ * Either way the browser's session is left as it was.
  *
- * An account not yet moved to the new sign-in answers 409 `{ reason: "upgrade" }` without using
- * an attempt; the page then sends `password` once with the authKey, as signing in does
- * (lib/auth/accounts.ts, upgradeLegacy).
+ * An account from before answers 409 `{ reason: "upgrade" }` without using an attempt: its member
+ * chooses a new password on athion.me's sign-in first (the one-time upgrade).
  *
  * Each check uses up one of the code's REAUTH_MAX_ATTEMPTS. The attempt is taken before the
  * key is compared, so parallel requests can't get more; when they're used up without a
- * match the code is dead. Checks also count against the per-address and per-account limits
- * that signing in uses.
+ * match the code is dead. Checks also count against the address, and a wrong key against the
+ * account, as signing in does.
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return reply({ error: "Forbidden" }, 403);
@@ -41,7 +40,6 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const code: unknown = body?.code;
   const authKey: unknown = body?.authKey;
-  const password: unknown = body?.password;
   if (!isCode(code)) return reply({ error: "Invalid code" }, 400);
   if (!isAuthKey(authKey)) return reply({ error: "Reload the page and enter your password again." }, 400);
 
@@ -68,9 +66,12 @@ export async function POST(request: Request) {
       409,
     );
   }
-  const legacy = !!user && stateOf(user) === "legacy";
-  if (legacy && (typeof password !== "string" || !password)) {
-    return reply({ error: "Athion is moving your account to its new sign-in.", reason: "upgrade", upgrade: true }, 409);
+  // An account from before chooses its new password on athion.me's sign-in first (the upgrade).
+  if (user && stateOf(user) === "legacy") {
+    return reply(
+      { error: "Athion is moving your account to its new sign-in. Sign in on athion.me first, then open this link again.", reason: "upgrade", upgrade: true },
+      409,
+    );
   }
 
   const [slot] = await db
@@ -88,16 +89,8 @@ export async function POST(request: Request) {
     .returning({ attempts: ideAuthCodes.reauthAttempts });
   if (!slot) return closed(code);
 
-  let matches: boolean;
-  if (legacy && user) {
-    const upgraded = await upgradeLegacy(user, authKey, password as string);
-    if (!upgraded.ok && upgraded.reason === "mismatch") {
-      return reply({ error: "Your browser couldn't prepare the check. Reload the page and try again." }, 400);
-    }
-    matches = upgraded.ok;
-  } else {
-    matches = (await checkAuthKey(user, authKey)).ok;
-  }
+  const matches = (await checkKey(user, authKey, "web")).ok;
+  if (!matches) recordPasswordFailure(user?.email ?? login);
   if (!matches || !user) {
     const attemptsLeft = REAUTH_MAX_ATTEMPTS - slot.attempts;
     if (attemptsLeft <= 0) return tooManyWrong();

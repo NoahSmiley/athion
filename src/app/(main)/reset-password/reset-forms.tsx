@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PasswordError, checkNewPassword, newPasswordKeys, postJson, preloadPasswordRules } from "@/components/password/client";
-import { LOSES_MESSAGES, PasswordRisks } from "@/components/password/risks";
+import { DROPS_VAULT, PasswordRisks } from "@/components/password/risks";
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-rules";
 
 const input = { width: "100%", fontFamily: "inherit", fontSize: 13, padding: "6px 8px", marginTop: 4, boxSizing: "border-box" as const };
@@ -51,9 +51,9 @@ export function RequestForm() {
     <>
       <h1>Reset password</h1>
       <p className="muted" style={{ marginTop: 4 }}>
-        Resetting your password by email means your earlier Flux messages can&apos;t be read anymore: they are locked with
-        your current password, which Athion never has. If you remember it, sign in and change your password in Settings
-        instead.
+        Your Flux messages are locked with your current password, which Athion never has. After a reset by email they
+        carry over only through a computer where Flux still has them, once you sign in there with the new password; if
+        none has them, they can&apos;t be read anymore.
       </p>
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
         {error && <p style={{ color: "#c44", margin: 0 }}>{error}</p>}
@@ -134,7 +134,7 @@ export function ConfirmForm({ token }: { token: string }) {
     <>
       <h1>Set a new password</h1>
       <p className="muted" style={{ marginTop: 4 }}>For {whose.email}.</p>
-      <p style={{ marginTop: 12 }}>{LOSES_MESSAGES}</p>
+      <p style={{ marginTop: 12 }}>{DROPS_VAULT}</p>
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
         {error && <p role="alert" style={{ color: "#c44", margin: 0 }}>{error}</p>}
         <input type="email" autoComplete="username" value={whose.email} readOnly hidden />

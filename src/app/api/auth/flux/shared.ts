@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
-import { findAccount, readLogin, type Account } from "@/lib/auth/accounts";
+import { checkKey, findAccount, readLogin, type Account, type KeyCheck } from "@/lib/auth/accounts";
 import { hasAppSecret } from "@/lib/ide-auth";
-import { checkAppPasswordAttempt, retryAfter } from "@/lib/rate-limit";
+import { checkAppPasswordAttempt, recordAppPasswordFailure, retryAfter } from "@/lib/rate-limit";
 
-// Flux's server-to-server routes (docs/PASSWORD_VAULT.md, section 5). Every request carries Flux's
-// app secret as `Authorization: Bearer <secret>` (IDE_APP_SECRET_FLUX here, ATHION_APP_SECRET in
-// Flux), checked as the setup-code routes check it. Every refusal is `{ error, reason }`; the only
-// 401 that isn't `reason: "invalid"` (a wrong password) is `reason: "app_secret"`.
+// Flux's server-to-server routes (docs/PASSWORD_VAULT.md, "Athion, Flux routes"). Every request
+// carries Flux's app secret as `Authorization: Bearer <secret>` (IDE_APP_SECRET_FLUX here,
+// ATHION_APP_SECRET in Flux), checked as the setup-code routes check it. Every refusal is
+// `{ error, reason }`; the only 401 that isn't `reason: "invalid"` (a wrong key) is
+// `reason: "app_secret"`. These routes check only the account's flux verifier: a webKey, which
+// athion.me's pages derive, never signs in here.
 
 export const json = (body: Record<string, unknown>, status = 200, headers?: Record<string, string>) =>
   NextResponse.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
@@ -46,24 +48,53 @@ export function readClientAddress(body: Record<string, unknown> | null): { ok: t
   return { ok: true, value };
 }
 
+/** A Flux session's id as sent: base64url of the SHA-256 of its session token, 43 characters. Opaque to Athion. */
+const SESSION_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export type FluxCaller = {
+  account: Account | null;
+  /** Checks a fluxKey for the account; a wrong one counts as a failure (the account's, or the session's). */
+  check: (key: string) => Promise<KeyCheck>;
+};
+
 /**
- * The account a request names and whether it may check a key for it now: per member address (as
- * Flux names it), per account and for Flux as a whole, in buckets apart from athion.me's sign-in.
- * `field` is "login" (an email or a username) or "email" (an email only: what Flux provisions
- * accounts by).
+ * Who a key-checking request is about, and whether it may check a key now (rate-limit.ts,
+ * checkAppPasswordAttempt): `field` is "login" (an email or a username, at sign-in, where there is
+ * no session) or "email" (with the asking Flux `session`, which is required then).
  */
-export async function accountFor(
+export async function callerFor(
   body: Record<string, unknown>,
   field: "login" | "email",
-): Promise<{ ok: true; account: Account | null } | { ok: false; response: NextResponse }> {
+): Promise<{ ok: true; caller: FluxCaller } | { ok: false; response: NextResponse }> {
   const login = readLogin(body[field]);
   if (!login || (field === "email" && !login.includes("@"))) {
     return { ok: false, response: refusals.bad(field === "email" ? "email must be an email address." : "login must be an email or a username.") };
   }
+  let session: string | null = null;
+  if (field === "email") {
+    if (typeof body.session !== "string" || !SESSION_RE.test(body.session)) {
+      return { ok: false, response: refusals.bad("session must be the Flux session's id: 43 characters of base64url.") };
+    }
+    session = body.session;
+  }
   const address = readClientAddress(body);
   if (!address.ok) return address;
   const account = await findAccount(login);
-  const limit = checkAppPasswordAttempt("flux", account?.email ?? login, address.value);
+  const bucket = account?.email ?? login;
+  const limit = checkAppPasswordAttempt("flux", bucket, address.value, session);
   if (!limit.ok) return { ok: false, response: refusals.busy(limit.retryAfterMs) };
-  return { ok: true, account };
+  return {
+    ok: true,
+    caller: {
+      account,
+      check: async (key) => {
+        const checked = await checkKey(account, key, "flux");
+        if (!checked.ok && checked.reason === "invalid") recordAppPasswordFailure("flux", bucket, session);
+        return checked;
+      },
+    },
+  };
 }
+
+/** The answer to a key that didn't check out: 409 upgrade, or 401 invalid. */
+export const keyRefusal = (checked: Extract<KeyCheck, { ok: false }>) => (checked.reason === "upgrade" ? refusals.upgrade() : refusals.invalid());

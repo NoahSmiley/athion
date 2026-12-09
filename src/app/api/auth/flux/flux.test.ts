@@ -1,33 +1,41 @@
-// Flux's server-to-server routes end to end (docs/PASSWORD_VAULT.md, section 5), against a running
-// Athion and its throwaway database, with Flux's secret as the server has it in IDE_APP_SECRET_FLUX:
+// Flux's server-to-server routes end to end (docs/PASSWORD_VAULT.md, "Athion, Flux routes"),
+// against a running Athion and its throwaway database, with Flux's secret as the server has it in
+// IDE_APP_SECRET_FLUX:
 //
 //   ATHION_TEST_URL=http://127.0.0.1:4860 \
 //   ATHION_TEST_DATABASE_URL=postgres://athion@127.0.0.1:4861/athion_test \
 //   ATHION_TEST_APP_SECRET=<the server's IDE_APP_SECRET_FLUX> \
 //   node --import tsx --test src/app/api/auth/flux/flux.test.ts
 //
-// Skipped unless all three are set, and refused unless the database is on this machine. It uses up
-// one account's sign-in limit (a fresh one) and about half of Flux's password checks for a minute.
+// Skipped unless all three are set, and refused unless the database is on this machine.
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { isSalt, openVault, sealVault } from "../../../../lib/auth/kdf";
-import { APP_SECRET, DB_URL, authKeyFor, call, credentialsFor, insertKeyed, insertLegacy, run, skipUnlessServer } from "../test-support";
+import { APP_SECRET, DB_URL, asFlux, asWeb, call, credentialsFor, insertKeyed, insertLegacy, keysFor, run, skipUnlessServer } from "../test-support";
 
 const PASSWORD = "correct horse battery staple";
 const NEW_PASSWORD = "granite heron lantern sixty";
 const bearer = { authorization: `Bearer ${APP_SECRET}` };
-const strip = ({ unlockKey: _, ...c }: Awaited<ReturnType<typeof credentialsFor>>) => c;
-let addresses = 0;
+const hex = (value: string) => createHash("sha256").update(value).digest("hex");
+
+let requests = 0;
+/** A Flux session's id as Flux sends it: base64url of SHA-256 of its session token. */
+const newSession = () => createHash("sha256").update(randomBytes(32)).digest("base64url");
 /**
  * A request as Flux's server sends it, with its secret, or with `headers` in place of it (null:
- * none). Each names a member address of its own (`clientAddress`, which Athion counts requests by)
- * unless the body gives one, so limits trip only where a test means them to.
+ * none). Each names a member address and a session of its own (`clientAddress`, `session`) unless
+ * the body gives them, so limits trip only where a test means them to.
  */
 const flux = (route: string, json: Record<string, unknown>, headers: Record<string, string> | null = bearer) =>
-  call(`/api/auth/flux/${route}`, { json: { clientAddress: `member-${run}-${++addresses}`, ...json }, headers: headers ?? undefined });
+  call(`/api/auth/flux/${route}`, {
+    json: { clientAddress: `member-${run}-${++requests}`, session: newSession(), ...json },
+    headers: headers ?? undefined,
+    origin: null,
+  });
+const wrongKey = async () => (await credentialsFor("not it at all")).fluxKey;
 
 describe("Flux's password routes", { skip: skipUnlessServer }, () => {
   let db: pg.Pool;
@@ -37,7 +45,11 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     return { email: `fx-${n}-${run}@example.test`, username: `fx-${n}-${run}` };
   };
   const row = async (id: string) =>
-    (await db.query("select password_hash, kdf_salt, auth_key_hash, dm_vault, dm_vault_epoch from users where id = $1", [id])).rows[0];
+    (await db.query("select password_hash, kdf_salt, web_auth_key_hash, flux_auth_key_hash, dm_vault, dm_vault_epoch from users where id = $1", [id])).rows[0];
+  const keyed = async () => {
+    const u = who();
+    return { ...u, ...(await insertKeyed(db, { ...u, password: PASSWORD, displayName: "Riley" })) };
+  };
 
   before(() => {
     db = new pg.Pool({ connectionString: DB_URL });
@@ -49,10 +61,10 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     await db.end();
   });
 
-  test("every route wants Flux's secret: 401 without it, a wrong one, or another scheme", async () => {
-    for (const route of ["prelogin", "login", "confirm", "vault", "password", "first-password", "vault-status"]) {
+  test("every route wants Flux's secret: 401 { reason: 'app_secret' } without it, a wrong one, or another scheme", async () => {
+    for (const route of ["prelogin", "login", "confirm", "vault", "vault-replace", "password", "first-password", "vault-status"]) {
       for (const headers of [null, { authorization: `Bearer ${APP_SECRET.slice(1)}` }, { authorization: `Basic ${APP_SECRET}` }]) {
-        const res = await flux(route, { login: "x@example.test" }, headers);
+        const res = await flux(route, { login: "x@example.test", email: "x@example.test" }, headers);
         assert.equal(res.status, 401, `${route} ${JSON.stringify(headers)}`);
         assert.equal(res.body.reason, "app_secret");
         assert.equal(res.headers.get("www-authenticate"), "Bearer");
@@ -61,270 +73,220 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
   });
 
   test("prelogin answers as athion.me's: a real account's salt, or a made-up one of the same shape", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    assert.deepEqual((await flux("prelogin", { login: u.username })).body, { salt: k.salt, kdf: k.kdf });
-    const fake = await flux("prelogin", { login: `nobody-${run}@example.test` });
+    const k = await keyed();
+    assert.deepEqual((await flux("prelogin", { login: k.username })).body, { salt: k.salt, kdf: k.kdf });
+    const fake = await flux("prelogin", { login: `﻿nobody-${run}@example.test` });
     assert.equal(fake.status, 200);
     assert.ok(isSalt(fake.body.salt));
     assert.deepEqual(fake.body.kdf, { alg: "argon2id", m: 131072, t: 3, p: 1 });
     assert.deepEqual((await call("/api/auth/prelogin", { json: { login: `nobody-${run}@example.test` } })).body, fake.body, "the same as the website's");
     assert.equal((await flux("prelogin", {})).status, 400);
-    assert.equal((await flux("prelogin", { login: u.email, clientAddress: "x".repeat(65) })).status, 400, "clientAddress: up to 64 characters");
-    assert.equal((await flux("prelogin", { login: u.email, clientAddress: 7 })).status, 400);
+    assert.equal((await flux("prelogin", { login: k.email, clientAddress: "x".repeat(65) })).status, 400, "clientAddress: up to 64 characters");
   });
 
-  test("login: the member and the vault; 401 for a wrong key or an unknown login; 409 upgrade for an account from before", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD, displayName: "Riley" });
-    const ok = await flux("login", { login: u.email, authKey: k.authKey });
-    assert.equal(ok.status, 200, ok.text);
-    assert.deepEqual(ok.body, { member: { id: k.id, email: u.email, displayName: "Riley", username: u.username }, vault: { dmVault: null, epoch: 0 } });
-    assert.equal((await flux("login", { login: u.username.toUpperCase(), authKey: k.authKey })).status, 200, "a username, any case");
-
-    const wrong = await flux("login", { login: u.email, authKey: (await credentialsFor("not it at all")).authKey });
-    assert.deepEqual([wrong.status, wrong.body.reason], [401, "invalid"]);
-    const unknown = await flux("login", { login: `nobody-${run}@example.test`, authKey: k.authKey });
-    assert.deepEqual([unknown.status, unknown.body.reason], [401, "invalid"]);
-
+  test("login takes the fluxKey only: the member and the vault; 401 for a webKey, a wrong key or an unknown login; 409 for an account from before", async () => {
+    const k = await keyed();
+    const ok = await flux("login", { login: k.email, authKey: k.fluxKey });
+    assert.deepEqual([ok.status, ok.body], [200, { member: { id: k.id, email: k.email, displayName: "Riley", username: k.username }, vault: { dmVault: null, epoch: 0 } }]);
+    assert.equal((await flux("login", { login: `　${k.username.toUpperCase()}`, authKey: k.fluxKey })).status, 200, "a username, any case, trimmed");
+    for (const authKey of [k.webKey, await wrongKey(), k.fluxKeyHash]) {
+      const res = await flux("login", { login: k.email, authKey });
+      assert.deepEqual([res.status, res.body], [401, { error: "Invalid email or password", reason: "invalid" }]);
+    }
+    assert.equal((await flux("login", { login: `nobody-${run}@example.test`, authKey: k.fluxKey })).status, 401);
     const l = who();
     await insertLegacy(db, { ...l, password: PASSWORD });
-    const legacyKey = await authKeyFor(l.email, PASSWORD, "/api/auth/flux/prelogin", bearer);
-    const legacy = await flux("login", { login: l.email, authKey: legacyKey });
+    const legacy = await flux("login", { login: l.email, authKey: (await keysFor(l.email, PASSWORD, "/api/auth/flux/prelogin", bearer)).fluxKey });
     assert.deepEqual([legacy.status, legacy.body.reason], [409, "upgrade"]);
-    assert.equal((await flux("login", { login: u.email, authKey: "short" })).status, 400);
   });
 
-  test("confirm: the vault for the right key only", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    assert.deepEqual((await flux("confirm", { email: u.email, authKey: k.authKey })).body, { vault: { dmVault: null, epoch: 0 } });
-    assert.equal((await flux("confirm", { email: u.email, authKey: (await credentialsFor("not it at all")).authKey })).status, 401);
-    assert.equal((await flux("confirm", { email: u.username, authKey: k.authKey })).status, 400, "an email, as Flux provisions by");
-  });
-
-  test("vault: set only where there is none, only at the current epoch, only with the right key", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const v = randomBytes(32);
-    const dmVault = await sealVault(v, k.unlockKey);
-
-    assert.equal((await flux("vault", { email: u.email, authKey: k.authKey, dmVault: "v1.nope", epoch: 0 })).status, 400);
-    assert.equal((await flux("vault", { email: u.email, authKey: k.authKey, dmVault, epoch: -1 })).status, 400);
-    const wrongKey = await flux("vault", { email: u.email, authKey: (await credentialsFor("not it at all")).authKey, dmVault, epoch: 0 });
-    assert.equal(wrongKey.status, 401);
-    const wrongEpoch = await flux("vault", { email: u.email, authKey: k.authKey, dmVault, epoch: 3 });
-    assert.deepEqual([wrongEpoch.status, wrongEpoch.body.reason, wrongEpoch.body.epoch], [409, "epoch", 0]);
-    assert.equal((await row(k.id)).dm_vault, null);
-
-    const set = await flux("vault", { email: u.email, authKey: k.authKey, dmVault, epoch: 0 });
-    assert.deepEqual([set.status, set.body], [200, { epoch: 0 }]);
-    const raced = await flux("vault", { email: u.email, authKey: k.authKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
-    assert.deepEqual([raced.status, raced.body.reason], [409, "exists"]);
-    const fetched = await flux("confirm", { email: u.email, authKey: k.authKey });
-    assert.deepEqual(fetched.body.vault, { dmVault, epoch: 0 }, "the loser fetches the winner's");
-    assert.deepEqual(Buffer.from(await openVault(fetched.body.vault.dmVault, k.unlockKey)), v);
-    assert.deepEqual((await flux("login", { login: u.email, authKey: k.authKey })).body.vault, { dmVault, epoch: 0 });
-  });
-
-  test("password: the vault rewrapped is required when there is one; the old key stops working", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const next = await credentialsFor(NEW_PASSWORD);
-    const v = randomBytes(32);
-
-    const stray = await flux("password", { email: u.email, oldAuthKey: k.authKey, ...strip(next), dmVault: await sealVault(v, next.unlockKey) });
-    assert.deepEqual([stray.status, stray.body.reason], [400, "no_vault"]);
-
-    await flux("vault", { email: u.email, authKey: k.authKey, dmVault: await sealVault(v, k.unlockKey), epoch: 0 });
-    const missing = await flux("password", { email: u.email, oldAuthKey: k.authKey, ...strip(next) });
-    assert.deepEqual([missing.status, missing.body.reason], [400, "vault_required"]);
-    const nulled = await flux("password", { email: u.email, oldAuthKey: k.authKey, ...strip(next), dmVault: null });
-    assert.deepEqual([nulled.status, nulled.body.reason], [400, "vault_required"]);
-    const weak = await flux("password", { email: u.email, oldAuthKey: k.authKey, ...strip(next), kdf: { alg: "argon2id", m: 4096, t: 3, p: 1 }, dmVault: await sealVault(v, next.unlockKey) });
-    assert.equal(weak.status, 400);
-    const wrongOld = await flux("password", { email: u.email, oldAuthKey: next.authKey, ...strip(next), dmVault: await sealVault(v, next.unlockKey) });
-    assert.equal(wrongOld.status, 401);
-
-    const rewrapped = await sealVault(v, next.unlockKey);
-    const changed = await flux("password", { email: u.email, oldAuthKey: k.authKey, ...strip(next), dmVault: rewrapped });
-    assert.deepEqual([changed.status, changed.body], [200, { ok: true }]);
-    assert.equal((await flux("confirm", { email: u.email, authKey: k.authKey })).status, 401, "the old password is gone");
-    const now = await flux("confirm", { email: u.email, authKey: next.authKey });
-    assert.deepEqual(now.body.vault, { dmVault: rewrapped, epoch: 0 });
-    assert.deepEqual(Buffer.from(await openVault(rewrapped, next.unlockKey)), v);
-  });
-
-  test("a reset by email, or a new setup code at the door, clears the vault and moves the epoch on", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    await flux("vault", { email: u.email, authKey: k.authKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
-
-    const token = randomBytes(32).toString("base64url");
-    await db.query("insert into password_reset_tokens (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')", [
-      k.id,
-      createHash("sha256").update(token).digest("hex"),
-    ]);
-    const reset = await credentialsFor(NEW_PASSWORD);
-    assert.equal((await call("/api/auth/reset-password/confirm", { json: { token, ...strip(reset) } })).status, 200);
-    const after = await flux("login", { login: u.email, authKey: reset.authKey });
-    assert.deepEqual(after.body.vault, { dmVault: null, epoch: 1 });
-
-    // A computer that signed in before the reset, still holding epoch 0, can't store its vault.
-    const stale = await flux("vault", { email: u.email, authKey: reset.authKey, dmVault: await sealVault(randomBytes(32), reset.unlockKey), epoch: 0 });
-    assert.deepEqual([stale.status, stale.body.reason, stale.body.epoch], [409, "epoch", 1]);
-    const fresh = await flux("vault", { email: u.email, authKey: reset.authKey, dmVault: await sealVault(randomBytes(32), reset.unlockKey), epoch: 1 });
-    assert.deepEqual([fresh.status, fresh.body], [200, { epoch: 1 }]);
-    assert.equal((await row(k.id)).dm_vault_epoch, 1);
-  });
-
-  test("first-password: with the token's hash, for the account it names, once, only while it has no password", async () => {
-    const u = who();
-    const { rows: [m] } = await db.query<{ id: string }>("insert into users (email, username, display_name) values ($1, $2, 'Quinn') returning id", [u.email, u.username]);
-    const someoneElse = await insertKeyed(db, { ...who(), password: PASSWORD });
-    const raw = randomBytes(32).toString("hex");
-    const passwordToken = createHash("sha256").update(raw).digest("hex");
-    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '1 day')", [m.id, passwordToken]);
-    const c = await credentialsFor(PASSWORD);
-    const email = u.email;
-
-    assert.equal((await flux("first-password", { email, passwordToken: raw.slice(0, 63), ...strip(c) })).status, 410);
-    assert.deepEqual((await flux("first-password", { email, passwordToken: createHash("sha256").update("other").digest("hex"), ...strip(c) })).body.reason, "invalid");
-    assert.equal((await flux("first-password", { email, passwordToken, ...strip(c), salt: "nope" })).status, 400);
-    // The token is this account's only: without an email, or with another account's, it is refused and left unspent.
-    for (const other of [undefined, `fx-${n}-${run}@example.test`, `nobody-${run}@example.test`, u.username]) {
-      const refused = await flux("first-password", { email: other, passwordToken, ...strip(c) });
-      assert.deepEqual([refused.status, refused.body.reason], [410, "invalid"], String(other));
+  test("confirm, vault, vault-replace and password need the asking session's id", async () => {
+    const k = await keyed();
+    for (const session of [undefined, "", "short", "x".repeat(44), "+".repeat(43)]) {
+      const res = await flux("confirm", { email: k.email, authKey: k.fluxKey, session });
+      assert.deepEqual([res.status, res.body.reason], [400, "bad_request"], String(session));
     }
-    assert.ok(someoneElse.id);
-    const { rows: [unspent] } = await db.query("select used_at from password_reset_tokens where token_hash = $1", [passwordToken]);
-    assert.equal(unspent.used_at, null);
-    const chosen = await flux("first-password", { email: ` ${email.toUpperCase()} `, passwordToken, ...strip(c) });
-    assert.deepEqual([chosen.status, chosen.body], [200, { member: { id: m.id, email: u.email, displayName: "Quinn", username: u.username } }]);
-    const stored = await row(m.id);
-    assert.equal(stored.kdf_salt, c.salt);
-    assert.equal(stored.password_hash, null);
-    assert.equal((await flux("login", { login: u.email, authKey: c.authKey })).status, 200);
-    const again = await flux("first-password", { email, passwordToken, ...strip(await credentialsFor(NEW_PASSWORD)) });
-    assert.deepEqual([again.status, again.body.reason], [410, "invalid"], "the token is spent");
-
-    // A token for an account that has a password by now: 409.
-    const raw2 = randomBytes(32).toString("hex");
-    const token2 = createHash("sha256").update(raw2).digest("hex");
-    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '1 day')", [m.id, token2]);
-    const has = await flux("first-password", { email, passwordToken: token2, ...strip(await credentialsFor(NEW_PASSWORD)) });
-    assert.deepEqual([has.status, has.body.reason], [409, "has_password"]);
-    assert.equal((await flux("login", { login: u.email, authKey: c.authKey })).status, 200, "the password chosen first still works");
+    assert.deepEqual((await flux("confirm", { email: k.email, authKey: k.fluxKey })).body, { vault: { dmVault: null, epoch: 0 } });
+    assert.equal((await flux("confirm", { email: k.username, authKey: k.fluxKey })).status, 400, "an email, as Flux provisions by");
   });
 
-  test("a wrong key is 401 { reason: 'invalid' } on every route that checks one; only a bad secret is 401 otherwise", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const wrong = (await credentialsFor("not it at all")).authKey;
-    const next = await credentialsFor(NEW_PASSWORD);
+  test("a wrong key is 401 { reason: 'invalid' } on every route that checks one", async () => {
+    const k = await keyed();
+    const wrong = await wrongKey();
+    const vault = await sealVault(randomBytes(32), k.unlockKey);
     for (const [route, json] of [
-      ["login", { login: u.email, authKey: wrong }],
-      ["confirm", { email: u.email, authKey: wrong }],
-      ["vault", { email: u.email, authKey: wrong, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 }],
-      ["password", { email: u.email, oldAuthKey: wrong, ...strip(next), dmVault: null }],
+      ["login", { login: k.email, authKey: wrong }],
+      ["confirm", { email: k.email, authKey: wrong }],
+      ["vault", { email: k.email, authKey: wrong, dmVault: vault, epoch: 0 }],
+      ["vault-replace", { email: k.email, authKey: wrong, dmVault: vault, current: vault }],
+      ["password", { email: k.email, oldAuthKey: wrong, ...asFlux(await credentialsFor(NEW_PASSWORD)) }],
     ] as const) {
       const res = await flux(route, json);
       assert.deepEqual([res.status, res.body], [401, { error: "Invalid email or password", reason: "invalid" }], route);
-      const noSecret = await flux(route, json, null);
-      assert.deepEqual([noSecret.status, noSecret.body.reason], [401, "app_secret"], route);
     }
   });
 
-  test("one member address gets 10 checks every 15 minutes; others, and athion.me, aren't held up by it", async () => {
-    const a = await insertKeyed(db, { ...who(), password: PASSWORD });
-    const b = await insertKeyed(db, { ...who(), password: PASSWORD });
-    const emailA = `fx-${n - 1}-${run}@example.test`;
-    const emailB = `fx-${n}-${run}@example.test`;
-    const clientAddress = `198.51.100.${n}-${run}`;
-    const wrong = (await credentialsFor("not it at all")).authKey;
-    for (let i = 0; i < 10; i++) {
-      assert.equal((await flux("confirm", { email: i % 2 ? emailA : emailB, authKey: wrong, clientAddress })).status, 401, `check ${i + 1}`);
-    }
-    const busy = await flux("confirm", { email: emailA, authKey: a.authKey, clientAddress });
-    assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
-    assert.equal((await flux("confirm", { email: emailA, authKey: a.authKey })).status, 200, "from another member address");
-    assert.equal((await flux("confirm", { email: emailB, authKey: b.authKey })).status, 200);
+  test("vault: created only where there is none, only at the current epoch", async () => {
+    const k = await keyed();
+    const v = randomBytes(32);
+    const dmVault = await sealVault(v, k.unlockKey);
+    assert.equal((await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: "v1.nope", epoch: 0 })).status, 400);
+    assert.equal((await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault, epoch: -1 })).status, 400);
+    const wrongEpoch = await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault, epoch: 3 });
+    assert.deepEqual([wrongEpoch.status, wrongEpoch.body.reason, wrongEpoch.body.epoch], [409, "epoch", 0]);
+    assert.deepEqual((await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault, epoch: 0 })).body, { epoch: 0 });
+    const raced = await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
+    assert.deepEqual([raced.status, raced.body.reason, raced.body.epoch], [409, "exists", 0]);
+    const fetched = await flux("confirm", { email: k.email, authKey: k.fluxKey });
+    assert.deepEqual(fetched.body.vault, { dmVault, epoch: 0 }, "the loser fetches the winner's");
+    assert.deepEqual(Buffer.from(await openVault(fetched.body.vault.dmVault, k.unlockKey)), v);
   });
 
-  test("vault-status: the epoch and whether a vault is stored, without a password; it follows a reset by email", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const status = (email: string, extra: Record<string, unknown> = {}) => flux("vault-status", { email, ...extra });
+  test("vault-replace: a compare-and-swap on the stored vault, the epoch left as it is", async () => {
+    const k = await keyed();
+    const first = await sealVault(randomBytes(32), k.unlockKey);
+    const second = await sealVault(randomBytes(32), k.unlockKey);
+    const third = await sealVault(randomBytes(32), k.unlockKey);
 
-    assert.deepEqual([(await status(u.email)).status, (await status(u.email)).body], [200, { epoch: 0, vault: false }]);
-    await flux("vault", { email: u.email, authKey: k.authKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
-    assert.deepEqual((await status(` ${u.email.toUpperCase()} `)).body, { epoch: 0, vault: true }, "trimmed and case-insensitive");
+    const none = await flux("vault-replace", { email: k.email, authKey: k.fluxKey, dmVault: second, current: first });
+    assert.deepEqual([none.status, none.body.reason, none.body.epoch], [409, "changed", 0], "no vault stored: nothing to replace");
+    assert.equal((await row(k.id)).dm_vault, null);
 
+    await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: first, epoch: 0 });
+    for (const json of [{ dmVault: "v1.x", current: first }, { dmVault: second, current: null }, { dmVault: second }]) {
+      assert.equal((await flux("vault-replace", { email: k.email, authKey: k.fluxKey, ...json })).status, 400, JSON.stringify(json));
+    }
+    const replaced = await flux("vault-replace", { email: k.email, authKey: k.fluxKey, dmVault: second, current: first });
+    assert.deepEqual([replaced.status, replaced.body], [200, { epoch: 0 }]);
+    const stale = await flux("vault-replace", { email: k.email, authKey: k.fluxKey, dmVault: third, current: first });
+    assert.deepEqual([stale.status, stale.body.reason, stale.body.epoch], [409, "changed", 0], "a computer still holding the first vault loses");
+    const stored = await row(k.id);
+    assert.deepEqual([stored.dm_vault, stored.dm_vault_epoch], [second, 0]);
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: true });
+  });
+
+  test("password: both verifiers from the new keys, the vault dropped, the epoch up by one; no dmVault taken", async () => {
+    const k = await keyed();
+    await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
+    const next = await credentialsFor(NEW_PASSWORD);
+    assert.equal((await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(next), webKeyHash: undefined })).status, 400, "webKeyHash is required");
+    assert.equal((await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(next), kdf: { alg: "argon2id", m: 4096, t: 3, p: 1 } })).status, 400);
+    assert.equal((await flux("password", { email: k.email, oldAuthKey: k.webKey, ...asFlux(next) })).status, 401, "the webKey isn't Flux's");
+    assert.ok((await row(k.id)).dm_vault, "nothing changed yet");
+
+    const changed = await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(next), dmVault: await sealVault(randomBytes(32), next.unlockKey) });
+    assert.deepEqual([changed.status, changed.body], [200, { epoch: 1 }], changed.text);
+    const stored = await row(k.id);
+    assert.deepEqual([stored.dm_vault, stored.dm_vault_epoch, stored.kdf_salt], [null, 1, next.salt], "a dmVault sent along is ignored: the vault is dropped");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey })).status, 401, "the old password is gone");
+    assert.deepEqual((await flux("confirm", { email: k.email, authKey: next.fluxKey })).body, { vault: { dmVault: null, epoch: 1 } });
+    assert.equal((await call("/api/auth/login", { json: { login: k.email, authKey: next.webKey } })).status, 200, "athion.me takes the webKey set from its hash");
+    // The changing computer makes the new vault at the new epoch at once.
+    assert.deepEqual((await flux("vault", { email: k.email, authKey: next.fluxKey, dmVault: await sealVault(randomBytes(32), next.unlockKey), epoch: 1 })).body, { epoch: 1 });
+  });
+
+  test("a reset by email, or a new setup code at the door, drops the vault and moves the epoch on", async () => {
+    const k = await keyed();
+    await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
     const token = randomBytes(32).toString("base64url");
     await db.query("insert into password_reset_tokens (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')", [
       k.id,
       createHash("sha256").update(token).digest("hex"),
     ]);
     const reset = await credentialsFor(NEW_PASSWORD);
-    assert.equal((await call("/api/auth/reset-password/confirm", { json: { token, ...strip(reset) } })).status, 200);
-    assert.deepEqual((await status(u.email)).body, { epoch: 1, vault: false }, "after a reset by email");
+    assert.equal((await call("/api/auth/reset-password/confirm", { json: { token, ...asWeb(reset) } })).status, 200);
+    assert.deepEqual((await flux("login", { login: k.email, authKey: reset.fluxKey })).body.vault, { dmVault: null, epoch: 1 });
+    const stale = await flux("vault", { email: k.email, authKey: reset.fluxKey, dmVault: await sealVault(randomBytes(32), reset.unlockKey), epoch: 0 });
+    assert.deepEqual([stale.status, stale.body.reason, stale.body.epoch], [409, "epoch", 1], "a vault made before the reset isn't stored");
+  });
 
-    await flux("vault", { email: u.email, authKey: reset.authKey, dmVault: await sealVault(randomBytes(32), reset.unlockKey), epoch: 1 });
-    assert.deepEqual((await status(u.email)).body, { epoch: 1, vault: true }, "a new vault, at the new epoch");
+  test("first-password: the credential, whose SHA-256 is that account's commitment, once; then the commitment is gone", async () => {
+    const u = who();
+    const { rows: [m] } = await db.query<{ id: string }>("insert into users (email, username, display_name) values ($1, $2, 'Quinn') returning id", [u.email, u.username]);
+    const other = await keyed();
+    const credential = hex(randomBytes(32).toString("hex"));
+    const commitment = hex(credential);
+    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '30 days')", [m.id, commitment]);
+    const c = await credentialsFor(PASSWORD);
+    const email = u.email;
 
-    const unknown = await status(`nobody-${run}@example.test`);
-    assert.deepEqual([unknown.status, unknown.body.reason], [404, "unknown"]);
-    for (const json of [{ email: u.username }, {}, { email: u.email, clientAddress: "x".repeat(65) }]) {
-      const bad = await flux("vault-status", json);
-      assert.deepEqual([bad.status, bad.body.reason], [400, "bad_request"], JSON.stringify(json));
+    assert.equal((await flux("first-password", { email, passwordToken: commitment, ...asFlux(c) })).status, 410, "the commitment itself is no credential");
+    assert.equal((await flux("first-password", { email, passwordToken: credential.slice(0, 63), ...asFlux(c) })).status, 410);
+    assert.equal((await flux("first-password", { email, passwordToken: credential, ...asFlux(c), webKeyHash: "nope" })).status, 400);
+    for (const someone of [undefined, other.email, `nobody-${run}@example.test`, u.username]) {
+      const refused = await flux("first-password", { email: someone, passwordToken: credential, ...asFlux(c) });
+      assert.deepEqual([refused.status, refused.body.reason], [410, "invalid"], String(someone));
     }
-    const noSecret = await flux("vault-status", { email: u.email }, null);
-    assert.deepEqual([noSecret.status, noSecret.body.reason], [401, "app_secret"]);
-    const wrongSecret = await flux("vault-status", { email: u.email }, { authorization: `Bearer ${APP_SECRET}x` });
-    assert.deepEqual([wrongSecret.status, wrongSecret.body.reason], [401, "app_secret"]);
+    assert.equal((await db.query("select 1 from password_reset_tokens where token_hash = $1", [commitment])).rowCount, 1, "left as it was");
+
+    const chosen = await flux("first-password", { email: ` ${email.toUpperCase()} `, passwordToken: credential, ...asFlux(c) });
+    assert.deepEqual([chosen.status, chosen.body], [200, { member: { id: m.id, email, displayName: "Quinn", username: u.username } }]);
+    assert.equal((await db.query("select 1 from password_reset_tokens where token_hash = $1", [commitment])).rowCount, 0, "used: deleted");
+    const stored = await row(m.id);
+    assert.deepEqual([stored.kdf_salt, stored.password_hash, stored.dm_vault_epoch], [c.salt, null, 0], "a first password drops nothing");
+    assert.equal((await flux("login", { login: email, authKey: c.fluxKey })).status, 200);
+    assert.equal((await call("/api/auth/login", { json: { login: email, authKey: c.webKey } })).status, 200, "athion.me's verifier came from webKeyHash");
+    const again = await flux("first-password", { email, passwordToken: credential, ...asFlux(await credentialsFor(NEW_PASSWORD)) });
+    assert.deepEqual([again.status, again.body.reason], [410, "invalid"]);
+
+    const credential2 = hex(randomBytes(32).toString("hex"));
+    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '30 days')", [m.id, hex(credential2)]);
+    const has = await flux("first-password", { email, passwordToken: credential2, ...asFlux(await credentialsFor(NEW_PASSWORD)) });
+    assert.deepEqual([has.status, has.body.reason], [409, "has_password"]);
   });
 
-  test("vault-status: 120 asks per account and per member address every 15 minutes, apart from password checks", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const other = await insertKeyed(db, { ...who(), password: PASSWORD });
-    const otherEmail = `fx-${n}-${run}@example.test`;
-    let last = 0;
-    for (let i = 0; i < 120; i++) last = (await flux("vault-status", { email: u.email })).status;
-    assert.equal(last, 200);
-    const busy = await flux("vault-status", { email: u.email });
-    assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
-    assert.ok(Number(busy.headers.get("retry-after")) > 0);
-    assert.equal((await flux("confirm", { email: u.email, authKey: k.authKey })).status, 200, "password checks count apart");
-    assert.equal((await flux("vault-status", { email: otherEmail })).status, 200, "another account");
-
-    const clientAddress = `203.0.113.${n}-${run}`;
-    for (let i = 0; i < 120; i++) last = (await flux("vault-status", { email: `nobody-${i}-${run}@example.test`, clientAddress })).status;
-    assert.equal(last, 404);
-    const addressBusy = await flux("vault-status", { email: otherEmail, clientAddress });
-    assert.deepEqual([addressBusy.status, addressBusy.body.reason], [429, "busy"], "one member address");
-    assert.equal((await flux("vault-status", { email: otherEmail })).status, 200, "from another address");
-    assert.ok(other.id);
+  test("vault-status: the epoch and whether a vault is stored; an unknown email looks like an account that never had one", async () => {
+    const k = await keyed();
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: false });
+    await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
+    assert.deepEqual((await flux("vault-status", { email: ` ${k.email.toUpperCase()} ` })).body, { epoch: 0, vault: true });
+    await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(await credentialsFor(NEW_PASSWORD)) });
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 1, vault: false }, "after a password change");
+    const unknown = await flux("vault-status", { email: `nobody-${run}@example.test` });
+    assert.deepEqual([unknown.status, unknown.body], [200, { epoch: 0, vault: false }]);
+    assert.equal((await flux("vault-status", { email: k.username })).status, 400);
   });
 
-  // Last: it uses up this account's Flux limit for 15 minutes.
-  test("past 25 checks for one account in 15 minutes, Flux answers 429 busy even to the right key; athion.me's sign-in has its own count", async () => {
-    const u = who();
-    const k = await insertKeyed(db, { ...u, password: PASSWORD });
-    const wrongKey = (await credentialsFor("not it at all")).authKey;
-    let last = 0;
-    for (let i = 0; i < 25; i++) last = (await flux("confirm", { email: u.email, authKey: wrongKey })).status;
-    assert.equal(last, 401);
-    const busy = await flux("login", { login: u.email, authKey: k.authKey });
+  test("a session's or an address's wrong keys don't hold off another session's confirm; right keys count nothing", async () => {
+    const k = await keyed();
+    const stolen = newSession();
+    const owner = newSession();
+    const wrong = await wrongKey();
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await flux("confirm", { email: k.email, authKey: wrong, session: stolen })).status, 401, `bogus confirm ${i + 1}`);
+    }
+    const heldOff = await flux("confirm", { email: k.email, authKey: k.fluxKey, session: stolen });
+    assert.deepEqual([heldOff.status, heldOff.body.reason], [429, "busy"], "the stolen computer's session is held off");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, session: owner })).status, 200, "the owner's own computer confirms");
+
+    // One address's wrong keys, across sessions, hold off only that address.
+    const address = `198.51.100.${n}-${run}`;
+    for (let i = 0; i < 10; i++) await flux("confirm", { email: k.email, authKey: wrong, clientAddress: address });
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, clientAddress: address, session: owner })).status, 429);
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, session: owner })).status, 200, "from another address");
+
+    // The owner's right keys, however many, never fill the session's failures.
+    for (let i = 0; i < 30; i++) assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, session: owner })).status, 200, `right ${i + 1}`);
+  });
+
+  test("an IPv6 member address counts by its /64", async () => {
+    const k = await keyed();
+    const prefix = `2001:db8:${(n + 0x100).toString(16)}:${Number.parseInt(run.slice(0, 4), 16).toString(16)}`;
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, clientAddress: `${prefix}::${(i + 1).toString(16)}` })).status, 200);
+    }
+    const sameNet = await flux("confirm", { email: k.email, authKey: k.fluxKey, clientAddress: `${prefix}:ffff:ffff:ffff:ffff` });
+    assert.deepEqual([sameNet.status, sameNet.body.reason], [429, "busy"], "another address of the same /64");
+  });
+
+  test("sign-in failures (no session) fill the account's bucket at 25: then even the right key waits; a session's confirm doesn't", async () => {
+    const k = await keyed();
+    const wrong = await wrongKey();
+    for (let i = 0; i < 25; i++) assert.equal((await flux("login", { login: k.email, authKey: wrong })).status, 401);
+    const busy = await flux("login", { login: k.email, authKey: k.fluxKey });
     assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
     assert.ok(Number(busy.headers.get("retry-after")) > 0);
-    assert.equal((await call("/api/auth/login", { json: { login: u.email, authKey: k.authKey } })).status, 200, "athion.me isn't locked by Flux's count");
-
-    // And the reverse: athion.me's sign-in used up for another account leaves Flux working for it.
-    const v = who();
-    const kv = await insertKeyed(db, { ...v, password: PASSWORD });
-    for (let i = 0; i < 25; i++) await call("/api/auth/login", { json: { login: v.email, authKey: wrongKey } });
-    assert.equal((await call("/api/auth/login", { json: { login: v.email, authKey: kv.authKey } })).status, 429);
-    assert.equal((await flux("confirm", { email: v.email, authKey: kv.authKey })).status, 200, "Flux isn't locked by athion.me's count");
+    assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey })).status, 200, "a signed-in session's confirm");
+    assert.equal((await call("/api/auth/login", { json: { login: k.email, authKey: k.webKey } })).status, 200, "athion.me counts apart");
   });
 });

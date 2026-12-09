@@ -10,15 +10,10 @@
 // Skipped unless all three are set, and refused unless the database is on this machine.
 
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { authKeyFor, insertKeyed, signIn } from "../test-support";
+import { APP_SECRET, BASE, DB_URL, call, insertKeyed, run, signIn, webKeyFor } from "../test-support";
 
-const BASE = process.env.ATHION_TEST_URL ?? "";
-const DB_URL = process.env.ATHION_TEST_DATABASE_URL ?? "";
-/** Flux's secret, as the server under test has it in IDE_APP_SECRET_FLUX. */
-const APP_SECRET = process.env.ATHION_TEST_APP_SECRET ?? "";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const skip =
   !BASE || !DB_URL || !APP_SECRET
@@ -27,39 +22,10 @@ const skip =
       ? "ATHION_TEST_DATABASE_URL must point at a database on this machine"
       : false;
 
-const run = randomBytes(4).toString("hex");
 const PASSWORD = "correct horse battery staple";
-let requests = 0;
 
 type Member = { id: string; email: string; cookie: string };
-type Reply = { status: number; body: any; text: string; headers: Headers };
-
-/**
- * One request to Athion. Each comes from its own address (X-Forwarded-For, which Caddy
- * sets in production) so the per-address password limit only trips where a test means it to.
- */
-async function call(
-  path: string,
-  init: { method?: string; json?: unknown; raw?: string; cookie?: string; ip?: string; headers?: Record<string, string> } = {},
-): Promise<Reply> {
-  const headers: Record<string, string> = { "x-forwarded-for": init.ip ?? `test-${run}-${++requests}`, ...init.headers };
-  if (init.cookie) headers.cookie = init.cookie;
-  if (init.json !== undefined || init.raw !== undefined) headers["content-type"] = "application/json";
-  const res = await fetch(BASE + path, {
-    method: init.method ?? (init.json !== undefined || init.raw !== undefined ? "POST" : "GET"),
-    headers,
-    body: init.raw ?? (init.json === undefined ? undefined : JSON.stringify(init.json)),
-    redirect: "manual",
-  });
-  const text = await res.text();
-  let body: any = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // an HTML page
-  }
-  return { status: res.status, body, text, headers: res.headers };
-}
+type Reply = Awaited<ReturnType<typeof call>>;
 
 /** A page's HTML without the markers React puts between adjacent pieces of text. */
 const visible = (html: string) => html.replace(/<!-- -->/g, "");
@@ -85,7 +51,7 @@ describe("re-auth codes", { skip }, () => {
   const keys = new Map<string, Promise<string>>();
   const keyFor = (login: string, password: string) => {
     const k = `${login.trim().toLowerCase()}\n${password}`;
-    if (!keys.has(k)) keys.set(k, authKeyFor(login, password));
+    if (!keys.has(k)) keys.set(k, webKeyFor(login, password));
     return keys.get(k)!;
   };
 

@@ -15,13 +15,10 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { hashAuthKey } from "../../../../lib/auth/auth-key";
+import { verifierFromKey } from "../../../../lib/auth/auth-key";
 import { kdfJson } from "../../../../lib/auth/kdf";
-import { authKeyFor, credentialsFor, insertKeyed, signIn } from "../test-support";
+import { APP_SECRET, BASE, DB_URL, asWeb, call, cookieOf, credentialsFor, insertKeyed, run, signIn, webKeyFor } from "../test-support";
 
-const BASE = process.env.ATHION_TEST_URL ?? "";
-const DB_URL = process.env.ATHION_TEST_DATABASE_URL ?? "";
-const APP_SECRET = process.env.ATHION_TEST_APP_SECRET ?? "";
 const JWT_SECRET = process.env.ATHION_TEST_JWT_SECRET ?? "";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const skip =
@@ -31,52 +28,23 @@ const skip =
       ? "ATHION_TEST_DATABASE_URL must point at a database on this machine"
       : false;
 
-const run = randomBytes(4).toString("hex");
 const PASSWORD = "correct horse battery staple";
 const bearer = `Bearer ${APP_SECRET}`;
-let requests = 0;
 
-type Reply = { status: number; body: any; text: string; headers: Headers };
-
-/** One request to Athion, each from its own address unless `ip` says (X-Forwarded-For, as Caddy sets it). */
-async function call(
-  path: string,
-  init: { method?: string; json?: unknown; cookie?: string; ip?: string; headers?: Record<string, string> } = {},
-): Promise<Reply> {
-  const headers: Record<string, string> = { "x-forwarded-for": init.ip ?? `test-${run}-${++requests}`, ...init.headers };
-  if (init.cookie) headers.cookie = init.cookie;
-  if (init.json !== undefined) headers["content-type"] = "application/json";
-  const res = await fetch(BASE + path, {
-    method: init.method ?? (init.json !== undefined ? "POST" : "GET"),
-    headers,
-    body: init.json === undefined ? undefined : JSON.stringify(init.json),
-    redirect: "manual",
-  });
-  const text = await res.text();
-  let body: any = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // an HTML page
-  }
-  return { status: res.status, body, text, headers: res.headers };
-}
-
-const cookieOf = (reply: Reply) => reply.headers.getSetCookie().find((c) => c.startsWith("auth_token="))?.split(";")[0];
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const hmac = (digits: string) => createHmac("sha256", JWT_SECRET).update(`athion-setup-code:${digits}`).digest("hex");
 const digitsOf = (shown: string) => shown.replace(/\s/g, "");
-/** A token as an app makes one: 32 random bytes in hex. */
-const newToken = () => randomBytes(32).toString("hex");
+/**
+ * A first-password credential as an app holds one: hex SHA-256 of a token it keeps (here, 32
+ * random bytes in hex). What it registers at redemption is the commitment, sha256(credential).
+ */
+const newToken = () => sha256(randomBytes(32).toString("hex"));
 
-/** A new password as a page sends it (its salt, parameters and authKey; never the password). */
-const creds = async (password: string) => {
-  const { unlockKey: _, ...c } = await credentialsFor(password);
-  return c;
-};
-/** Signs in as the page does, with the authKey `password` derives for `email`. */
+/** A new password as a page sends it (salt, parameters, webKey and the fluxKey's hash; never the password). */
+const creds = async (password: string) => asWeb(await credentialsFor(password));
+/** Signs in as the page does, with the webKey `password` derives for `email`. */
 const login = async (email: string, password: string) =>
-  call("/api/auth/login", { json: { login: email, authKey: await authKeyFor(email, password) } });
+  call("/api/auth/login", { json: { login: email, authKey: await webKeyFor(email, password) } });
 
 describe("setup codes", { skip }, () => {
   let db: pg.Pool;
@@ -93,13 +61,11 @@ describe("setup codes", { skip }, () => {
 
   /** Gives an account `password`, as choosing one does. */
   async function setPassword(id: string, password: string) {
-    const c = await creds(password);
-    await db.query("update users set kdf_salt = $1, kdf_params = $2, auth_key_hash = $3, password_hash = null where id = $4", [
-      c.salt,
-      kdfJson(c.kdf),
-      await hashAuthKey(c.authKey),
-      id,
-    ]);
+    const c = await credentialsFor(password);
+    await db.query(
+      "update users set kdf_salt = $1, kdf_params = $2, web_auth_key_hash = $3, flux_auth_key_hash = $4, password_hash = null where id = $5",
+      [c.salt, kdfJson(c.kdf), await verifierFromKey(c.webKey), await verifierFromKey(c.fluxKey), id],
+    );
   }
 
   /** Adds a member as the founder; the reply holds the code, shown once. */
@@ -165,8 +131,8 @@ describe("setup codes", { skip }, () => {
     // Without a password, the account can't sign in with one.
     assert.equal((await call("/api/auth/login", { json: { login: m.email, authKey: "" } })).status, 400);
     assert.equal((await login(m.email, "anything at all")).status, 401);
-    const { rows: [keys] } = await db.query("select kdf_salt, auth_key_hash from users where id = $1", [m.id]);
-    assert.deepEqual(keys, { kdf_salt: null, auth_key_hash: null }, "asking for its salt stores none");
+    const { rows: [keys] } = await db.query("select kdf_salt, web_auth_key_hash from users where id = $1", [m.id]);
+    assert.deepEqual(keys, { kdf_salt: null, web_auth_key_hash: null }, "asking for its salt stores none");
   });
 
   test("a taken email or username, or a field that isn't valid, adds nobody", async () => {
@@ -251,7 +217,8 @@ describe("setup codes", { skip }, () => {
     assert.equal(ok.body.passwordToken, true);
     const { rows: kept } = await db.query("select purpose, expires_at from password_reset_tokens where token_hash = $1", [sha256(token)]);
     assert.equal(kept[0].purpose, "first-password");
-    assert.ok((kept[0].expires_at.getTime() - Date.now()) / 86_400_000 > 364);
+    const days = (kept[0].expires_at.getTime() - Date.now()) / 86_400_000;
+    assert.ok(days > 29.99 && days <= 30, `the commitment lives 30 days (${days})`);
     assert.equal((await db.query("select 1 from password_reset_tokens where token_hash = $1", [token])).rowCount, 0);
 
     // A member with a password redeems a new code: Flux signs them in, and no token is kept.
@@ -317,7 +284,7 @@ describe("setup codes", { skip }, () => {
     const code = started.body.code;
 
     // Signed out, the re-auth route can't confirm an account without a password.
-    const before = await call("/api/auth/ide/reauth", { json: { code, email: m.email, authKey: await authKeyFor(m.email, PASSWORD) } });
+    const before = await call("/api/auth/ide/reauth", { json: { code, email: m.email, authKey: await webKeyFor(m.email, PASSWORD) } });
     assert.equal(before.status, 401);
     // The page chooses the password with the token, then confirms through the same route, signed in.
     const c = await creds(PASSWORD);

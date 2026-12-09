@@ -1,19 +1,21 @@
 import { readCredentials, readLogin } from "@/lib/auth/accounts";
 import { checkAppFirstPasswordAttempt } from "@/lib/rate-limit";
-import { chooseFirstPassword, isHexDigest } from "@/lib/setup-codes";
+import { chooseFirstPassword, isHexDigest, sha256Hex } from "@/lib/setup-codes";
 import { bodyOf, json, readClientAddress, refusals, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, passwordToken, salt, kdf, authKey, clientAddress? } from Flux's server: a member
- * who joined with a setup code in Flux chooses their first password there, before DM keys are set
- * up. `email` is the account Flux's session is for; `passwordToken` is the SHA-256 (hex) the app's
- * setup-code redemption registered (POST ../../setup-code/redeem), and it works only if it is that
- * account's. The app checked the password rules and derived the authKey with a fresh salt. Works
- * once, and only while the account has no password.
+ * POST { email, passwordToken, salt, kdf, authKey, webKeyHash, clientAddress? } from Flux's server:
+ * a member who joined with a setup code in Flux chooses their first password there, before DM keys
+ * are set up. `email` is the account Flux's session is for. `passwordToken` is the CREDENTIAL (hex
+ * SHA-256 of the token the app keeps); Athion holds only the commitment, hex SHA-256 of the
+ * credential, from the code's redemption (POST ../../setup-code/redeem), and accepts when
+ * SHA-256(passwordToken) is that account's commitment. The app checked the password rules and
+ * derived authKey (fluxKey) and webKeyHash from the new password with a fresh salt. Works once, and
+ * only while the account has no password; the commitment is then deleted.
  *
- * 200 `{ member: { id, email, displayName, username } }`; 410 `{ reason: "invalid" }` for a token
- * that is unknown, used, expired or another account's (or no email); 409 `{ reason: "has_password" }`;
- * 400 for malformed credentials; 429.
+ * 200 `{ member: { id, email, displayName, username } }`; 410 `{ reason: "invalid" }` for a
+ * credential that matches no usable commitment of that email's account (or no email: then nothing
+ * is spent); 409 `{ reason: "has_password" }`; 400 for malformed credentials; 429.
  */
 export async function POST(request: Request) {
   const refused = withoutFluxSecret(request);
@@ -26,10 +28,10 @@ export async function POST(request: Request) {
   const gone = () => json({ error: "This link no longer works. Sign in with your password, or ask for a new code.", reason: "invalid" }, 410);
   const email = readLogin(body?.email);
   if (!email || !email.includes("@") || !isHexDigest(body?.passwordToken)) return gone();
-  const creds = readCredentials(body);
+  const creds = readCredentials(body, "flux");
   if (!creds.ok) return refusals.bad(creds.error);
 
-  const result = await chooseFirstPassword(body.passwordToken, creds.credentials, email);
+  const result = await chooseFirstPassword(sha256Hex(body.passwordToken), creds.credentials, email);
   if (!result.ok) {
     return result.reason === "has_password"
       ? json({ error: "You've already chosen a password. Sign in with it.", reason: "has_password" }, 409)

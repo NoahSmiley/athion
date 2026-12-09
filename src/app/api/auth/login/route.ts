@@ -1,25 +1,30 @@
 import { NextResponse } from "next/server";
-import { checkAuthKey, findAccount, readLogin, upgradeLegacy } from "@/lib/auth/accounts";
+import { checkKey, findAccount, readCredentials, readLogin, stateOf, upgradeLegacy, type Account } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { signToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
-import { checkPasswordAttempt, retryAfter } from "@/lib/rate-limit";
+import { checkPasswordAttempt, recordPasswordFailure, retryAfter } from "@/lib/rate-limit";
 
 const INVALID = "Invalid email or password";
 
 /**
  * POST { login, authKey }: signs the browser in. `login` is an email or a username; `authKey` is
- * what the page derived from the password with the account's salt (POST ../prelogin). Athion
- * never receives the password, with one exception:
+ * the webKey the page derived from the password with the account's salt (POST ../prelogin),
+ * checked against the account's web verifier only (a fluxKey never signs in here). Athion never
+ * receives the password, with one exception:
  *
- * An account from before (a bcrypt hash, not yet upgraded) answers 409 `{ upgrade: true }`. The
- * page then sends `{ login, authKey, password }` once: the password is checked against the bcrypt
- * hash, Athion checks that it derives the authKey sent, keeps a hash of the authKey and drops the
- * bcrypt one. That is the last time it sees the password (lib/auth/accounts.ts, upgradeLegacy).
+ * An account from before (a bcrypt hash) answers 409 `{ upgrade: true }`. The page then shows one
+ * screen: the old password, and a new one twice, checked against the password rules and required
+ * to differ from the old. It derives the NEW password's keys with a fresh salt and sends
+ * `{ login, password: <old>, salt, kdf, authKey: <new webKey>, fluxKeyHash: <new> }`: Athion checks
+ * the old password against bcrypt, keeps verifiers of the new keys only, drops the vault (there is
+ * none yet; the epoch goes up by one) and forgets the bcrypt hash (lib/auth/accounts.ts,
+ * upgradeLegacy).
  *
- * A login that names no account, an account with no password, and a wrong authKey all answer 401
- * "Invalid email or password". Checks count against the address's and the account's limits.
+ * A login that names no account, an account with no password, and a wrong key all answer 401
+ * "Invalid email or password". Every check counts against the address; a wrong one, against the
+ * account (rate-limit.ts).
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -33,25 +38,34 @@ export async function POST(request: Request) {
   }
 
   const account = await findAccount(login);
-  const limit = checkPasswordAttempt(request, account?.email ?? login);
+  const bucket = account?.email ?? login;
+  const limit = checkPasswordAttempt(request, bucket);
   if (!limit.ok) {
     return NextResponse.json({ error: "Too many login attempts. Try again later.", reason: "busy" }, { status: 429, headers: retryAfter(limit.retryAfterMs) });
   }
 
-  let checked = await checkAuthKey(account, authKey);
-  if (!checked.ok && checked.reason === "upgrade" && account) {
+  let user: Account;
+  if (account && stateOf(account) === "legacy") {
     if (typeof password !== "string" || !password) {
-      return NextResponse.json({ error: "Athion is moving your account to its new sign-in.", upgrade: true }, { status: 409 });
+      return NextResponse.json({ error: "Choose a new password to go on.", upgrade: true }, { status: 409 });
     }
-    const upgraded = await upgradeLegacy(account, authKey, password);
-    if (!upgraded.ok && upgraded.reason === "mismatch") {
-      return NextResponse.json({ error: "Your browser couldn't prepare the sign-in. Reload the page and try again." }, { status: 400 });
+    const creds = readCredentials(body, "web");
+    if (!creds.ok) return NextResponse.json({ error: "Reload the page and try again.", detail: creds.error }, { status: 400 });
+    const upgraded = await upgradeLegacy(account, password, creds.credentials);
+    if (!upgraded.ok) {
+      recordPasswordFailure(bucket);
+      return NextResponse.json({ error: "That isn't your current password." }, { status: 401 });
     }
-    checked = upgraded.ok ? { ok: true, account: upgraded.account } : { ok: false, reason: "invalid" };
+    user = upgraded.account;
+  } else {
+    const checked = await checkKey(account, authKey, "web");
+    if (!checked.ok) {
+      recordPasswordFailure(bucket);
+      return NextResponse.json({ error: INVALID }, { status: 401 });
+    }
+    user = checked.account;
   }
-  if (!checked.ok) return NextResponse.json({ error: INVALID }, { status: 401 });
 
-  const user = checked.account;
   const token = await signToken(user.id);
   await setSessionCookie(token);
   return NextResponse.json({

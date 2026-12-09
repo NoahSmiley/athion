@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
-import { PASSWORD_PAGES, newNonce, passwordPageCsp } from "@/lib/csp";
+import { contentSecurityPolicy, newNonce } from "@/lib/csp";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 
@@ -68,7 +68,7 @@ export async function proxy(request: NextRequest) {
   if (!isAuthenticated && pathname === "/") {
     const url = request.nextUrl.clone();
     url.pathname = "/welcome";
-    return withPasswordPageCsp(request, (init) => NextResponse.rewrite(url, init));
+    return withCsp(request, (init) => NextResponse.rewrite(url, init));
   }
 
   if (!isAuthenticated && !pathname.startsWith("/api/") && !isPublic(pathname)) {
@@ -102,17 +102,17 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (PASSWORD_PAGES.has(pathname)) return withPasswordPageCsp(request, (init) => NextResponse.next(init));
-  return NextResponse.next();
+  if (pathname.startsWith("/api/")) return NextResponse.next();
+  return withCsp(request, (init) => NextResponse.next(init));
 }
 
 /**
- * A page where a password is typed gets a nonce-based Content-Security-Policy (lib/csp.ts). The
- * nonce goes to the page's render in the request's own CSP header, where Next.js finds it and puts
- * it on every script it writes; the browser gets the same policy on the response.
+ * Every page gets a nonce-based Content-Security-Policy (lib/csp.ts). The nonce goes to the page's
+ * render in the request's own CSP header, where Next.js finds it and puts it on every script it
+ * writes; the browser gets the same policy on the response.
  */
-function withPasswordPageCsp(request: NextRequest, respond: (init: { request: { headers: Headers } }) => NextResponse): NextResponse {
-  const policy = passwordPageCsp(newNonce());
+function withCsp(request: NextRequest, respond: (init: { request: { headers: Headers } }) => NextResponse): NextResponse {
+  const policy = contentSecurityPolicy(newNonce());
   const headers = new Headers(request.headers);
   headers.set("content-security-policy", policy);
   const response = respond({ request: { headers } });

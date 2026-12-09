@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { CspGuard } from "@/components/password/csp-guard";
 import { ChooseForm } from "./choose-form";
 
 export const metadata: Metadata = { title: "Choose a password", robots: { index: false } };
@@ -16,7 +15,6 @@ export default async function ChoosePasswordPage() {
   return (
     <>
       <h1>Choose a password</h1>
-      <CspGuard />
       <ChooseForm />
     </>
   );

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import "./vendor/openai.css";
 import "./globals.css";
 import { DOCUMENT_WIDTH_SCRIPT } from "@/lib/csp";
@@ -19,10 +20,13 @@ export const viewport: Viewport = {
 
 // openai.com sets these on <html> and keeps --document-width in step with the
 // window; their grid, gutters and media widths are computed from it. The script is
-// allowed by its hash on the pages with a Content-Security-Policy (lib/csp.ts).
+// allowed by its hash in athion.me's Content-Security-Policy (lib/csp.ts).
 const documentWidth = DOCUMENT_WIDTH_SCRIPT;
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+// Every page is rendered per request, so each carries its request's CSP nonce: a page built ahead
+// of time would have none, and the policy would block its scripts.
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  await connection();
   return (
     <html
       lang="en-US"

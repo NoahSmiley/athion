@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SendArrow } from "@/components/oai/icons";
-import { PASSWORD_PAGES } from "@/lib/password-pages";
 
 type Dest = { label: string; href: string; keywords: string };
 
@@ -72,9 +71,7 @@ export function Hero() {
       .map((x) => x.d);
   }, [query]);
 
-  // Pages that take a password load in full, for their Content-Security-Policy (lib/password-pages.ts).
-  const go = (href: string) =>
-    href.startsWith("http") || PASSWORD_PAGES.has(href) ? (window.location.href = href) : router.push(href);
+  const go = (href: string) => (href.startsWith("http") ? (window.location.href = href) : router.push(href));
   const chips = query.trim()
     ? matches.map((d) => ({ label: d.label, href: d.href }))
     : more

@@ -5,7 +5,6 @@ import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
 import { REAUTH_MAX_ATTEMPTS, ideAppName, isCode, reauthApp, reauthPhrase } from "@/lib/ide-auth";
-import { CspGuard } from "@/components/password/csp-guard";
 import { ApproveButton } from "./approve-button";
 import { ReauthForm } from "./reauth-form";
 
@@ -64,7 +63,6 @@ export default async function IdeLoginPage({ searchParams }: { searchParams: Pro
     return (
       <>
         <h1>Confirm it&apos;s you</h1>
-        <CspGuard />
         <p className="muted">
           {appName} wants to confirm it&apos;s you to {phrase}.
         </p>

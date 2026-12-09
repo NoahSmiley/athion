@@ -1,7 +1,6 @@
 import { AthionMark } from "@/components/brand/mark";
 import { Door, type DoorMode } from "@/components/door/door";
 import { Drawing } from "@/components/door/drawing";
-import { CspGuard } from "@/components/password/csp-guard";
 
 // What a visitor who isn't signed in sees: one quiet screen. Drawings of the
 // things Athion makes and the rack it runs on, plotted by a pen; one line, kept broad
@@ -35,7 +34,6 @@ export function Landing({
       </header>
 
       <section className="door-hero">
-        <CspGuard />
         <Drawing />
         <div className="door-hero-inner">
           <Door mode={mode} code={code} redirect={redirect ?? null} reset={reset} open={open || !!code} />

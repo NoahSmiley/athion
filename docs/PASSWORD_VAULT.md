@@ -1,4 +1,4 @@
-# Athion password and the Flux DM vault (contract, round 7)
+# Athion password and the Flux DM vault (contract, rounds 7 and 8)
 
 Updated: 2026-12-08
 
@@ -52,8 +52,8 @@ Per user (migration `drizzle/0022_password_vault.sql`):
 | --- | --- |
 | `kdf_salt` | base64url, 16 bytes |
 | `kdf_params` | JSON exactly `{"alg":"argon2id","m":…,"t":…,"p":…}` |
-| `web_auth_key_hash` | the web verifier: `scrypt$32768$8$1$<salt b64url>$<hash b64url>`, Node's `crypto.scrypt` over SHA-256 of the webKey (N = 2^15, r = 8, p = 1, 32-byte output, 16-byte random salt), compared in constant time (`src/lib/auth/auth-key.ts`) |
-| `flux_auth_key_hash` | the flux verifier: the same over SHA-256 of the fluxKey |
+| `web_auth_key_hash` | the web verifier: `scrypt$32768$8$1$<salt b64url>$<hash b64url>`, Node's `crypto.scrypt` over SHA-256 of the webKey (N = 2^15, r = 8, p = 1, 32-byte output, 16-byte random salt), compared in constant time (`src/lib/auth/auth-key.ts`). Empty after a password set through Flux, until the member's next sign-in on athion.me finishes it (section 3a) |
+| `flux_auth_key_hash` | the flux verifier: the same over SHA-256 of the fluxKey. An account has a password once it has this |
 | `dm_vault` | nullable, opaque to Athion (section 3) |
 | `dm_vault_epoch` | integer, not null, default 0: how many times the vault was dropped |
 | `dm_vault_updated_at` | timestamptz |
@@ -62,8 +62,11 @@ Per user (migration `drizzle/0022_password_vault.sql`):
 To check a presented key, Athion hashes it with SHA-256 and verifies against that audience's
 verifier; to set a verifier from a key hash, it decodes the 32-byte digest and scrypts it. A Flux
 route only ever checks the flux verifier; athion.me's sign-in, settings and app-confirm page only
-the web verifier. The database enforces: salt and parameters together; both verifiers or neither;
-verifiers only with a salt; never a bcrypt hash and verifiers together; a vault only with verifiers.
+the web verifier. athion.me sets both (it sends the fluxKey's hash); Flux sets only the flux one
+and clears the web one. The database enforces: salt and parameters together; a web verifier only
+with a flux one; verifiers only with a salt; never a bcrypt hash and verifiers together; a vault
+only with a flux verifier. `password_reset_tokens` gains `key_hash` and `kdf_salt`, used only by
+the "web-key" links of section 3a.
 
 ## 3. The vault and its epoch
 
@@ -86,6 +89,44 @@ computer holding a stale vault from overwriting the new one (it gets 409 `change
 again); and bumping would sign everyone out of Flux every time a computer is removed, which is
 the moment the owner most needs their other computers. Password changes, resets and the upgrade
 still drop and bump, because there the old V's sealing key is gone.
+
+After a restore of Athion's database from a backup, every epoch goes up by 1000 at once
+(`docs/OPERATIONS.md`): a restore may undo password changes, and Flux keeps the highest epoch it
+saw, so an epoch must never go back.
+
+## 3a. athion.me's key after a password set in Flux
+
+A password set through Flux (`password`, `first-password`) sets ONLY the flux verifier and CLEARS
+the web one. Those bodies don't carry `webKeyHash`; one that does is refused (400), so an old app
+or a hostile server can't slip one in.
+
+Why: Flux's server relays every member's fluxKey (at each sign-in and confirmation) and holds the
+app secret, so if what it relays could set the web verifier, it could choose a webKey of its own
+and sign in to the member's athion.me account (review 8, R8-5). Of the two ways out, a key pinned
+in the app (so the app could prove to Athion what it sent) or a second channel Flux's server
+doesn't have, this takes the second: there is no key to pin, ship and rotate in every app build;
+the email channel is already what resets trust; and the cost is one email after a password set in
+Flux, which is rare (members change passwords rarely, and the founder uses athion.me).
+
+How the member finishes it (`src/lib/auth/web-key.ts`):
+
+1. On athion.me's sign-in the page derives both keys from the typed password and always sends
+   `{ login, authKey: webKey, fluxKey }`. For an account whose web verifier is empty, Athion checks
+   the fluxKey against the flux verifier (a wrong one is a 401 and a failure, as any), and then does
+   not sign in: it emails the account's address a one-use link, valid 30 minutes, bound to SHA-256
+   of the webKey sent and to the account's salt, and answers 202 `{ reason: "email_sent" }`. The
+   page says: "You changed your password in Flux. We emailed you a link to finish signing in here."
+   An earlier unused link goes. Emails: 10 per address and 3 per account an hour, as resets.
+2. The link opens `/auth/finish-sign-in#t=<token>`. The page asks for the password once more,
+   derives the webKey, and sends it; Athion sets the web verifier from it only if its SHA-256 is the
+   one the link is bound to and the account's salt is unchanged, spends the link and signs the
+   browser in. Another password's webKey is a 401 (a wrong password; the link stays); a used,
+   expired or outdated link is a 400.
+
+Typing the password on the link's page is more than the contract's "opening the link sets the web
+verifier": without it, Flux's server could ask for a link bound to a webKey of its own (it has the
+fluxKey) and a member who opens an email they didn't expect would install that webKey. With it,
+the link finishes only for the password it was asked with, which Flux's server doesn't have.
 
 ## 4. Password rules v1
 
@@ -127,7 +168,10 @@ A request with no `Origin` header, or another site's, is refused 403 (`fromThisS
 | route | body | answers |
 | --- | --- | --- |
 | `POST /api/auth/prelogin` | `{ login }` | 200 `{ salt, kdf }`; 429 (30 per address per 10 min) |
-| `POST /api/auth/login` | `{ login, authKey: webKey }` | 200 session; 401 "Invalid email or password"; 409 `{ upgrade: true }` for an account not yet upgraded; 400; 429 |
+| `POST /api/auth/login` | `{ login, authKey: webKey, fluxKey }` (the page always sends both; `fluxKey` is used only for an account whose web verifier is empty) | 200 session; 202 `{ reason: "email_sent" }` for an account whose password was set in Flux, once its fluxKey checks out (section 3a); 401 "Invalid email or password"; 409 `{ upgrade: true }` for an account not yet upgraded; 400; 429 |
+| `POST /api/auth/web-key/check` | `{ token }` | 200 `{ ok, email }` while the link can be used; 400 `{ reason: "gone" }` |
+| `POST /api/auth/web-key/confirm` | `{ token, authKey: webKey }` | 200 `{ ok }`, signed in, web verifier set, link spent; 401 `{ reason: "mismatch" }` (another password; the link stays); 400 `{ reason: "gone" }`; 429 |
+| `POST /api/auth/ide/approve` | `{ code }` | as before; 429 `{ reason: "busy" }` past 10 approvals per account or 30 per address an hour |
 | (the upgrade) `POST /api/auth/login` | `{ login, password: <old>, salt, kdf, authKey: <new webKey>, fluxKeyHash: <new> }` | 200 session: bcrypt checked the old password, both verifiers from the new keys, vault dropped, epoch + 1, bcrypt gone; 401 wrong old password; 400 |
 | `POST /api/auth/signup` | `{ email, displayName, inviteCode, salt, kdf, authKey, fluxKeyHash }` | as before |
 | `POST /api/auth/setup-code/check` | `{ code }` | 200 adds `username`, and `replaces` (the account has a password) |
@@ -137,7 +181,10 @@ A request with no `Origin` header, or another site's, is refused 403 (`fromThisS
 | `POST /api/auth/reset-password/check` | `{ token }` | 200 `{ ok, email, username }`; 400 for a dead link |
 | `POST /api/auth/reset-password/confirm` | `{ token, salt, kdf, authKey, fluxKeyHash }` | 200; both verifiers, vault dropped, epoch + 1 |
 | `POST /api/me/password` | `{ oldAuthKey: <current webKey>, salt, kdf, authKey, fluxKeyHash }`; an account from before sends `password: <current>` in place of oldAuthKey after a 409 | 200 `{ ok, epoch }`: both verifiers, vault dropped, epoch + 1; 401 `invalid`; 400; 409 `{ upgrade: true }`; 409 `changed`; 429 |
-| `POST /api/auth/ide/reauth` | `{ code, authKey: webKey, email? }` | as before; 409 `{ reason: "upgrade" }` for an account not yet upgraded (the page sends the member to sign in, where the upgrade happens) |
+| `POST /api/auth/ide/reauth` | `{ code, authKey: webKey, email? }` | as before; 409 `{ reason: "upgrade" }` for an account not yet upgraded, 409 `{ reason: "finish_sign_in" }` for one whose web verifier is empty (the page sends the member to sign in, where either is finished) |
+
+`POST /api/me/password` answers 409 `{ reason: "finish_sign_in" }` for an account whose web verifier
+is empty; Settings tells the member to sign in again first.
 
 `GET /api/me/vault` is gone: a password change no longer rewraps the vault.
 
@@ -153,7 +200,9 @@ one: 401 `{ reason: "app_secret" }` with `WWW-Authenticate: Bearer`; that is the
 Every body may carry `clientAddress` (the member's address as Flux saw it, a string of up to 64
 characters, else 400; used only to count requests by). Every key-checking route except `login`
 takes `session` (required, 400 otherwise): the asking Flux session's id, base64url of the SHA-256
-of its session token, 43 characters. `authKey` is always the fluxKey.
+of its session token, 43 characters; and `sealed` (optional; true or false, else 400): true only
+when that session's computer is sealed in the account's latest key backup. `authKey` is always the
+fluxKey.
 
 | route | body | answers |
 | --- | --- | --- |
@@ -162,8 +211,8 @@ of its session token, 43 characters. `authKey` is always the fluxKey.
 | `confirm` | `{ email, authKey, session }` | 200 `{ vault: { dmVault, epoch } }`; 401; 409 `upgrade`; 400; 429 |
 | `vault` | `{ email, authKey, dmVault, epoch, session }` | creates one where there is none: 200 `{ epoch }`; 409 `{ reason: "epoch", epoch }` (the current epoch); 409 `{ reason: "exists", epoch }`; 401; 409 `upgrade`; 400; 429 |
 | `vault-replace` | `{ email, authKey, dmVault, current, session }` | `current` = the stored vault string being replaced. 200 `{ epoch }` (unchanged); 409 `{ reason: "changed", epoch }` when the stored vault isn't `current` (none stored included); 401; 409 `upgrade`; 400; 429 |
-| `password` | `{ email, oldAuthKey, salt, kdf, authKey, webKeyHash, session }` | both verifiers from the new keys, vault DROPPED, epoch + 1: 200 `{ epoch }` (the new one); 401 (old key wrong); 409 `upgrade`; 409 `changed`; 400; 429. No `dmVault` (one sent is ignored) |
-| `first-password` | `{ email, passwordToken, salt, kdf, authKey, webKeyHash }` | `passwordToken` is the CREDENTIAL; accepted when SHA-256(passwordToken) is that email's account's commitment; single use (the commitment is deleted). 200 `{ member }`; 410 `invalid` (no email, or another account's: then nothing is spent); 409 `has_password`; 400; 429 |
+| `password` | `{ email, oldAuthKey, salt, kdf, authKey, session, sealed? }` | the flux verifier from the new key, the web one CLEARED (section 3a), vault DROPPED, epoch + 1: 200 `{ epoch }` (the new one); 401 (old key wrong); 409 `upgrade`; 409 `changed`; 400 (a `webKeyHash` in the body included); 429. No `dmVault` (one sent is ignored) |
+| `first-password` | `{ email, passwordToken, salt, kdf, authKey }` | `passwordToken` is the CREDENTIAL; accepted when SHA-256(passwordToken) is that email's account's commitment; single use (the commitment is deleted). Sets only the flux verifier (section 3a). 200 `{ member }`; 410 `invalid` (no email, or another account's: then nothing is spent); 409 `has_password`; 400 (a `webKeyHash` in the body included); 429 |
 | `vault-status` | `{ email }` | 200 `{ epoch, vault }`; an email Athion doesn't know: 200 `{ epoch: 0, vault: false }`; 400; 429 |
 
 Setup codes: what the app sends at redemption (`/api/auth/setup-code/redeem`, `passwordToken`)
@@ -183,14 +232,25 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
 - Per account: FAILURES only, counted after the address bucket let the request through, and only
   for a wrong key or old password (a malformed body, a 409 or a 429 counts nothing). A request is
   refused 429 while its failure bucket is full, before the key is checked.
-  - athion.me (sign-in, upgrade, settings, app confirm): one bucket per account, 25 per 15 minutes.
+  - athion.me (sign-in, upgrade, settings, app confirm, the finishing link): one bucket per
+    account, 25 per 15 minutes.
   - Flux `login` (no session): one bucket per account, 25 per 15 minutes, apart from athion.me's.
   - Flux `confirm`, `vault`, `vault-replace`, `password`: one bucket per (account, `session`), 10
-    per 15 minutes, so no other session or address can hold off the member's own computer.
+    per 15 minutes; unless `sealed: true`, ALSO the account's bucket that `login` uses (25), so
+    sessions anyone signed in can mint (approving sign-in codes) share one budget; and, sealed or
+    not, an overall cap per account of 100 per 15 minutes across all of Flux's checks (it bounds a
+    hostile Flux server that invents sessions or calls every one sealed). A check is refused when
+    any bucket it counts in is full. A computer sealed in the latest backup is the member's own, so
+    no other session or address can hold it off.
 - Flux-wide ceilings count only requests their address bucket let through: key checks 600 a
-  minute, prelogin 6000 a minute, `first-password` 120 a minute, `vault-status` 600 a minute.
+  minute, prelogin 6000 a minute, `first-password` 120 a minute, `vault-status` 600 a minute. Each
+  also counts per IPv6 /48 first: one /48 gets at most a tenth of any ceiling, and a request its
+  /48 refused doesn't count toward the ceiling. IPv4 addresses count as before.
 - `vault-status`, which checks no key: 120 per `clientAddress` and 120 per account every 15 minutes.
 - Pre-login on athion.me: 30 per address every 10 minutes; through Flux, 30 per `clientAddress`.
+- `ide/approve` (a signed-in browser approving an app's sign-in code, which mints an app session):
+  10 per account and 30 per address an hour.
+- The finishing email of section 3a: 10 per address and 3 per account an hour.
 
 ## 8. Where this implementation is more specific than the contract text
 
@@ -207,6 +267,12 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
 6. A setup code claimed at the door over an existing password drops the vault, as a reset does.
 7. Flux-wide ceilings for `first-password` (120 a minute) and `vault-status` (600 a minute, apart
    from the key checks' so a burst of reconnects can't hold up signing in).
+8. The finishing link of section 3a asks for the password once more and finishes only for the
+   webKey it was asked with (the contract has opening it set the verifier); athion.me's page sends
+   the fluxKey with every sign-in, not only for accounts with an empty web verifier (the page can't
+   know which, and asking first would say so).
+9. `sealed` that isn't a boolean is a 400; `ide/approve` counts every approval request with a
+   well-formed code, used or not.
 
 ## 9. What still says whether an account exists
 
@@ -218,6 +284,8 @@ remains:
 - An account not yet upgraded answers sign-in with 409 `{ upgrade: true }`, which an unknown login
   never gets. These disappear as accounts upgrade.
 - An account's salt changes when its password does; a made-up one never changes.
+- Sign-in answers 202 for an account whose password was set in Flux, but only to someone whose
+  fluxKey checks out, which takes the password.
 - Signup says an email is taken (to whoever holds an invitation), and `vault-status` and the
   setup-code routes answer Flux's server, which holds the app secret.
 
@@ -228,6 +296,8 @@ remains:
 - `src/lib/auth/auth-key.ts`: verifiers; made-up salts; login normalisation.
 - `src/lib/auth/accounts.ts`: pre-login, key checks per audience, the upgrade, password changes,
   the vault (create, replace, drop).
+- `src/lib/auth/web-key.ts`: the emailed link that finishes athion.me's key after a password set
+  in Flux; `src/app/(main)/auth/finish-sign-in/`: its page.
 - `src/lib/rate-limit.ts`: every limit above (no imports: the review's test loads it as is).
 - `src/components/password/`: what pages do in the browser, and the risk wording.
 - `src/lib/csp.ts`: the Content-Security-Policy every page gets, set by `src/proxy.ts`.

@@ -42,7 +42,7 @@ Tests run with Node's runner:
 npm run typecheck
 node --import tsx --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/rack/*.test.ts \
   "src/app/download/*/*/route.test.ts" src/app/api/auth/ide/initiate/*.test.ts
-node --test src/lib/review7-ratelimit.test.ts   # the review's own check, with Node alone
+node --test src/lib/review8-ratelimit.test.ts   # the review's own check, with Node alone
 ```
 
 The end-to-end suites (`src/app/api/auth/password-vault.test.ts`, `flux/flux.test.ts`,
@@ -128,7 +128,28 @@ to be checked against the bcrypt hash, and Athion keeps only verifiers of the ne
 Confirming an app's request on athion.me sends such a member to sign in first. Until a member
 upgrades, Flux's new sign-in answers "sign in once on athion.me".
 
+A member who sets their password in Flux next signs in on athion.me with one extra step: Athion
+emails them a link, and they type the password once more on its page (athion.me's key is never
+set through Flux; `docs/PASSWORD_VAULT.md`, section 3a). Those emails go out through `sendMail`
+like resets, so `RESEND_API_KEY` must be set for them to arrive.
+
 Rolling back: the previous release ignores the new columns, but it signs in only with
 `password_hash`, which upgraded and new accounts no longer have. After a rollback those members
 need a reset by email or a setup code (or the backup, while it exists, restored for them). The
 Flux DM vaults stay in the table untouched.
+
+## Restoring Athion's database from a backup
+
+Right after any restore of the users table, before Athion serves again, move every vault epoch on
+by 1000 in one statement:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'UPDATE users SET dm_vault_epoch = dm_vault_epoch + 1000'
+```
+
+Why: a restore can undo password changes, resets and vault drops made since the backup, putting
+epochs back to older numbers. Flux keeps the highest epoch it has seen for each account and only
+acts when Athion's goes above it, so an epoch that went back would hide every change after the
+restore from Flux until it climbed past the old number again. 1000 is far more than any account's
+drops between a backup and a restore. Flux then sees each account's epoch go up, ends its sessions
+and asks for the password, which matches what the restored database knows.

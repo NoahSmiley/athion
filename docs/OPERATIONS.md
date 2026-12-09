@@ -144,9 +144,17 @@ there is read if present):
 
     npm run web-key:link -- member@example.com
 
-It prints a fresh copy of the waiting link, valid 30 minutes and once, to hand over another way.
-The link's page still asks for that password and finishes only for it, so the printed link alone
-signs nobody in. It says so when no link is waiting or the account doesn't need one.
+It prints a fresh copy of the waiting link, valid 30 minutes and once (the emailed copy stops
+working), and the time the sign-in that made it asked for it. It says so when no link is waiting
+or the account doesn't need one.
+
+The link finishes for whoever made that latest sign-in: its page wants the password whose key that
+sign-in chose. Anyone with the member's fluxKey can make such a sign-in with a key of their own,
+and Flux's server sees fluxKeys. So give the link only to the member, over a channel you trust,
+right after they tell you they have just signed in on athion.me, and only when the printed time
+matches; never to anyone else, and never a link whose sign-in the member didn't just make. If
+their password doesn't finish it, another sign-in made the link: have them sign in again and run
+the command again.
 
 A password changed or reset anywhere (athion.me, Flux, a reset email, a setup code at the door)
 ends every athion.me session of that account, on every browser; the browser that changed it in

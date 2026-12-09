@@ -13,9 +13,13 @@ import { webKeyLinkUrl } from "../src/lib/mail";
 //   npm run web-key:link -- <email>
 //
 // The member signs in on athion.me first, with the password they set in Flux; that makes the
-// link (and tries to email it). This prints a fresh copy of it, valid 30 minutes, to hand over
-// another way. The link's page still asks for that password and finishes only for it, so the
-// printed link alone signs nobody in.
+// link (and tries to email it). This prints a fresh copy of it, valid 30 minutes, and when that
+// sign-in asked for it.
+//
+// The link finishes for whatever webKey that latest sign-in chose, and anyone with the fluxKey can
+// make such a sign-in (Flux's server sees fluxKeys). So the link goes only to the member, over a
+// channel the owner trusts, right after the member says they just signed in, and only when the
+// time printed matches; never to anyone else.
 
 async function main() {
   const email = process.argv[2]?.trim().toLowerCase();
@@ -33,13 +37,16 @@ async function main() {
     console.error(`${email} doesn't need this: its password signs in on athion.me directly (or it has none).`);
     process.exit(1);
   }
-  const token = await reissueWebKeyLink(account);
-  if (!token) {
+  const link = await reissueWebKeyLink(account);
+  if (!link) {
     console.error(`No sign-in is waiting for ${email}: have them sign in on athion.me with the password they set in Flux, then run this again.`);
     process.exit(1);
   }
-  console.log(`Valid 30 minutes, once. ${email} opens it and enters the password they set in Flux:`);
-  console.log(webKeyLinkUrl(token));
+  const minutes = Math.max(0, Math.round((Date.now() - link.askedAt.getTime()) / 60_000));
+  console.log(`Asked for by a sign-in on athion.me at ${link.askedAt.toISOString()} (${minutes} minute${minutes === 1 ? "" : "s"} ago).`);
+  console.log(`Give it only to ${email}, over a channel you trust, and only if they just signed in at that time:`);
+  console.log("it finishes for whoever made that sign-in. Valid 30 minutes, once; they enter the password they set in Flux.");
+  console.log(webKeyLinkUrl(link.token));
   process.exit(0);
 }
 

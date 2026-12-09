@@ -259,6 +259,9 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.ok(url.startsWith(`${BASE}/auth/finish-sign-in#t=`), url);
     const token = decodeURIComponent(url.slice(url.indexOf("#t=") + 3));
     assert.notEqual(token, emailed);
+    const { rows: [asked] } = await db.query("select created_at from password_reset_tokens where user_id = $1 and purpose = 'web-key'", [k.id]);
+    assert.ok(printed.out.includes(`at ${asked.created_at.toISOString()}`), `it says when the sign-in asked for the link: ${printed.out}`);
+    assert.match(printed.out, new RegExp(`Give it only to ${k.email.replace(/[.]/g, "\\.")}, over a channel you trust, and only if they just signed in at that time`));
 
     const links = await db.query("select key_hash, kdf_salt, expires_at from password_reset_tokens where user_id = $1 and purpose = 'web-key'", [k.id]);
     assert.equal(links.rowCount, 1, "the same link, not a second one");

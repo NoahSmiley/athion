@@ -135,14 +135,23 @@ run on the server by someone with shell access and the production environment
     npm run web-key:link -- <email>
 
 The member first signs in on athion.me with the password they set in Flux, which makes the link
-(and tries to email it). The command gives that waiting link a fresh token, valid 30 minutes, and
-prints it, to hand over another way. Nothing else changes: the link is still bound to the same
-webKey and salt, and its page still asks for the password, so the printed link alone signs nobody
-in, and whoever runs the command learns nothing that does. It refuses an account that doesn't
-need it (its password signs in on athion.me directly) and says so when no link is waiting. This
-keeps "a password set in Flux stops opening athion.me until it is finished there", which refusing
-to clear the web verifier when mail isn't configured would lose; a failed mail can't lock the
-founder out, since he has the shell.
+(and tries to email it). The command gives that waiting link a fresh token, valid 30 minutes (the
+emailed copy stops working), and prints it with the time the sign-in asked for it. Nothing else
+changes: the link is still bound to the webKey and salt that sign-in chose, and its page still asks
+for the password that derives that webKey.
+
+That is also its limit. The link finishes for whoever made the latest sign-in, and anyone with the
+fluxKey can make one, with a webKey of their own: Flux's server sees every fluxKey it relays. Mailed,
+the link reaches only the member's mailbox; printed, it reaches whoever the owner gives it to. So
+the owner gives it only to the member, over a channel they trust, right after the member says they
+have just signed in on athion.me, and only if the time printed matches; never to anyone else, and
+never a link whose sign-in the member didn't just make. If the member's password doesn't finish it
+(another sign-in made the link), they sign in again and the owner runs the command again.
+
+The command refuses an account that doesn't need it (its password signs in on athion.me directly)
+and says so when no link is waiting. This keeps "a password set in Flux stops opening athion.me
+until it is finished there", which refusing to clear the web verifier when mail isn't configured
+would lose; a failed mail can't lock the founder out, since he has the shell.
 
 ## 3b. athion.me sessions end on a password change or reset
 

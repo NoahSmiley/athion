@@ -49,15 +49,17 @@ export async function issueWebKeyLink(account: Account, webKey: string): Promise
 /**
  * The owner's fallback when the email doesn't arrive (scripts/web-key-link.ts, run with shell
  * access on the server): a new token for the account's latest link that can still be used, valid
- * 30 minutes from now, so the link can be handed over another way. Everything else about the link
- * stays: it is bound to the same webKey and salt, and its page still asks for the password, so
- * whoever runs this learns nothing that signs in. Null when no link is waiting (the member signs
- * in on athion.me first, which makes one).
+ * 30 minutes from now, so the link can be handed over another way; and when that link was asked
+ * for. Everything else about the link stays: it is bound to the webKey and salt of the sign-in that
+ * asked for it, and its page asks for the password that derives that webKey. That sign-in could
+ * have been made by anyone with the fluxKey (Flux's server sees it), with a webKey of their own, so
+ * the link may go only to the member, right after they say they just signed in. Null when no link
+ * is waiting (the member signs in on athion.me first, which makes one).
  */
-export async function reissueWebKeyLink(account: Account): Promise<string | null> {
+export async function reissueWebKeyLink(account: Account): Promise<{ token: string; askedAt: Date } | null> {
   const now = new Date();
   const [row] = await db
-    .select({ id: passwordResetTokens.id })
+    .select({ id: passwordResetTokens.id, createdAt: passwordResetTokens.createdAt })
     .from(passwordResetTokens)
     .where(
       and(
@@ -76,7 +78,7 @@ export async function reissueWebKeyLink(account: Account): Promise<string | null
     .update(passwordResetTokens)
     .set({ tokenHash: tokenHashOf(token), expiresAt: new Date(now.getTime() + WEB_KEY_LINK_TTL_MS) })
     .where(eq(passwordResetTokens.id, row.id));
-  return token;
+  return { token, askedAt: row.createdAt };
 }
 
 type Link = { id: string; account: Account; keyHash: string; kdfSalt: string };

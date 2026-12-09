@@ -34,7 +34,8 @@ test("an app or platform is found only among its own entries: a name every objec
 test("a real app and platform still lead to its build", async () => {
   const flux = await get("flux", "mac");
   assert.equal(flux.status, 302);
-  assert.equal(flux.headers.get("location"), "https://athion.me/dl/flux/Flux_0.6.1_aarch64.dmg");
+  // The fallback version moves with each release; the shape of the link doesn't.
+  assert.match(flux.headers.get("location") ?? "", /^https:\/\/athion\.me\/dl\/flux\/Flux_\d+\.\d+\.\d+_aarch64\.dmg$/);
   const volumes = await get("volumes", "windows");
   assert.equal(volumes.status, 302);
   assert.equal(volumes.headers.get("location"), "https://athion.me/dl/athion-music/Volumes_1.3.1_x64-setup.exe");

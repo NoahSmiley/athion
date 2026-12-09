@@ -15,7 +15,9 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { hashPassword } from "../../../../lib/auth/password";
+import { hashAuthKey } from "../../../../lib/auth/auth-key";
+import { kdfJson } from "../../../../lib/auth/kdf";
+import { authKeyFor, credentialsFor, insertKeyed, signIn } from "../test-support";
 
 const BASE = process.env.ATHION_TEST_URL ?? "";
 const DB_URL = process.env.ATHION_TEST_DATABASE_URL ?? "";
@@ -67,6 +69,15 @@ const digitsOf = (shown: string) => shown.replace(/\s/g, "");
 /** A token as an app makes one: 32 random bytes in hex. */
 const newToken = () => randomBytes(32).toString("hex");
 
+/** A new password as a page sends it (its salt, parameters and authKey; never the password). */
+const creds = async (password: string) => {
+  const { unlockKey: _, ...c } = await credentialsFor(password);
+  return c;
+};
+/** Signs in as the page does, with the authKey `password` derives for `email`. */
+const login = async (email: string, password: string) =>
+  call("/api/auth/login", { json: { login: email, authKey: await authKeyFor(email, password) } });
+
 describe("setup codes", { skip }, () => {
   let db: pg.Pool;
   let founder: { id: string; cookie: string };
@@ -76,13 +87,19 @@ describe("setup codes", { skip }, () => {
   /** An account signed in with a password, with `role`. */
   async function account(role: string) {
     const email = `setup-${role}-${run}@example.test`;
-    const { rows } = await db.query<{ id: string }>(
-      "insert into users (email, username, password_hash, display_name, role) values ($1, $2, $3, $4, $5) returning id",
-      [email, `setup-${role}-${run}`, await hashPassword(PASSWORD), `Test ${role}`, role],
-    );
-    const login = await call("/api/auth/login", { json: { email, password: PASSWORD } });
-    assert.equal(login.status, 200, login.text);
-    return { id: rows[0].id, cookie: cookieOf(login)! };
+    const made = await insertKeyed(db, { email, username: `setup-${role}-${run}`, password: PASSWORD, displayName: `Test ${role}`, role });
+    return { id: made.id, cookie: await signIn(email, PASSWORD) };
+  }
+
+  /** Gives an account `password`, as choosing one does. */
+  async function setPassword(id: string, password: string) {
+    const c = await creds(password);
+    await db.query("update users set kdf_salt = $1, kdf_params = $2, auth_key_hash = $3, password_hash = null where id = $4", [
+      c.salt,
+      kdfJson(c.kdf),
+      await hashAuthKey(c.authKey),
+      id,
+    ]);
   }
 
   /** Adds a member as the founder; the reply holds the code, shown once. */
@@ -146,8 +163,10 @@ describe("setup codes", { skip }, () => {
     assert.ok(!dump.includes(digitsOf(m.code)), "the digits are nowhere in the database");
     assert.deepEqual((await events(m.id)).map((e) => e.kind), ["added", "code"]);
     // Without a password, the account can't sign in with one.
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: "" } })).status, 400);
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: "anything at all" } })).status, 401);
+    assert.equal((await call("/api/auth/login", { json: { login: m.email, authKey: "" } })).status, 400);
+    assert.equal((await login(m.email, "anything at all")).status, 401);
+    const { rows: [keys] } = await db.query("select kdf_salt, auth_key_hash from users where id = $1", [m.id]);
+    assert.deepEqual(keys, { kdf_salt: null, auth_key_hash: null }, "asking for its salt stores none");
   });
 
   test("a taken email or username, or a field that isn't valid, adds nobody", async () => {
@@ -254,16 +273,19 @@ describe("setup codes", { skip }, () => {
     assert.equal((await call("/api/auth/setup-code/password", { json: { passwordToken: sha256(token) } })).status, 401);
 
     const check = await call("/api/auth/password/first/check", { json: { token } });
-    assert.deepEqual(check.body, { ok: true, account: { name: "Quinn", email: m.email } });
-    assert.equal((await call("/api/auth/password/first", { json: { token, password: "short" } })).status, 400);
-    const chosen = await call("/api/auth/password/first", { json: { token, password: PASSWORD } });
+    assert.deepEqual(check.body, { ok: true, account: { name: "Quinn", email: m.email, username: `setup-m${n}-${run}` } });
+    // The password itself is never taken, and parameters below the floor aren't either.
+    assert.equal((await call("/api/auth/password/first", { json: { token, password: PASSWORD } })).status, 400);
+    const weak = { ...(await creds(PASSWORD)), kdf: { alg: "argon2id", m: 1024, t: 1, p: 1 } };
+    assert.equal((await call("/api/auth/password/first", { json: { token, ...weak } })).status, 400);
+    const chosen = await call("/api/auth/password/first", { json: { token, ...(await creds(PASSWORD)) } });
     assert.equal(chosen.status, 200, chosen.text);
     assert.ok(cookieOf(chosen), "choosing signs the browser in");
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: PASSWORD } })).status, 200);
+    assert.equal((await login(m.email, PASSWORD)).status, 200);
 
-    const again = await call("/api/auth/password/first", { json: { token, password: "another password" } });
+    const again = await call("/api/auth/password/first", { json: { token, ...(await creds("another password")) } });
     assert.equal(again.status, 410);
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: "another password" } })).status, 401);
+    assert.equal((await login(m.email, "another password")).status, 401);
     const after = await call("/api/auth/setup-code/password", { json: { passwordToken: sha256(token) }, headers: { authorization: bearer } });
     assert.deepEqual(after.body, { usable: false });
     assert.deepEqual((await events(m.id)).map((e) => [e.kind, e.detail]).slice(-2), [["used", "flux"], ["password", "flux"]]);
@@ -273,17 +295,17 @@ describe("setup codes", { skip }, () => {
     const m = await add();
     const token = newToken();
     await redeem(m.code, sha256(token));
-    await db.query("update users set password_hash = $1 where id = $2", [await hashPassword(PASSWORD), m.id]);
+    await setPassword(m.id, PASSWORD);
     // The emailed reset link's route takes "reset" tokens only: this one is unused, unexpired and the member's.
-    const reset = await call("/api/auth/reset-password/confirm", { json: { token, newPassword: "taken over" } });
+    const reset = await call("/api/auth/reset-password/confirm", { json: { token, ...(await creds("taken over")) } });
     assert.equal(reset.status, 400);
     const check = await call("/api/auth/password/first/check", { json: { token } });
     assert.equal(check.status, 409);
     assert.equal(check.body.reason, "has_password");
-    const chosen = await call("/api/auth/password/first", { json: { token, password: "taken over" } });
+    const chosen = await call("/api/auth/password/first", { json: { token, ...(await creds("taken over")) } });
     assert.equal(chosen.status, 409);
     assert.equal(cookieOf(chosen), undefined);
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: PASSWORD } })).status, 200);
+    assert.equal((await login(m.email, PASSWORD)).status, 200);
   });
 
   test("a member who chose no password confirms a key change by choosing one, then the usual password check", async () => {
@@ -295,11 +317,12 @@ describe("setup codes", { skip }, () => {
     const code = started.body.code;
 
     // Signed out, the re-auth route can't confirm an account without a password.
-    const before = await call("/api/auth/ide/reauth", { json: { code, email: m.email, password: PASSWORD } });
+    const before = await call("/api/auth/ide/reauth", { json: { code, email: m.email, authKey: await authKeyFor(m.email, PASSWORD) } });
     assert.equal(before.status, 401);
     // The page chooses the password with the token, then confirms through the same route, signed in.
-    const chosen = await call("/api/auth/password/first", { json: { token, password: PASSWORD } });
-    const confirmed = await call("/api/auth/ide/reauth", { json: { code, password: PASSWORD }, cookie: cookieOf(chosen) });
+    const c = await creds(PASSWORD);
+    const chosen = await call("/api/auth/password/first", { json: { token, ...c } });
+    const confirmed = await call("/api/auth/ide/reauth", { json: { code, authKey: c.authKey }, cookie: cookieOf(chosen) });
     assert.equal(confirmed.status, 200, confirmed.text);
     const polled = await call("/api/auth/ide/poll", { json: { code }, headers: { authorization: bearer } });
     assert.equal(polled.body.status, "complete");
@@ -312,27 +335,38 @@ describe("setup codes", { skip }, () => {
   test("at the door, a code says whose it is, then sets the password it is given and signs in", async () => {
     const m = await add("Riley");
     const check = await call("/api/auth/setup-code/check", { json: { code: m.code } });
-    assert.deepEqual(check.body, { ok: true, name: "Riley", email: m.email });
-    assert.equal((await call("/api/auth/setup-code/claim", { json: { code: m.code, password: "short" } })).status, 400);
-    const claimed = await call("/api/auth/setup-code/claim", { json: { code: m.code, password: PASSWORD } });
+    assert.deepEqual(check.body, { ok: true, name: "Riley", email: m.email, username: `setup-m${n}-${run}`, replaces: false });
+    assert.equal((await call("/api/auth/setup-code/claim", { json: { code: m.code, password: PASSWORD } })).status, 400, "never the password itself");
+    const { rows: [unused] } = await db.query("select used_at from setup_codes where user_id = $1", [m.id]);
+    assert.equal(unused.used_at, null, "a refused claim leaves the code as it was");
+    const claimed = await call("/api/auth/setup-code/claim", { json: { code: m.code, ...(await creds(PASSWORD)) } });
     assert.equal(claimed.status, 200, claimed.text);
     assert.equal(claimed.body.name, "Riley");
     assert.equal(typeof claimed.body.memberNumber, "number");
     assert.ok(cookieOf(claimed));
-    assert.equal((await call("/api/auth/login", { json: { email: m.email, password: PASSWORD } })).status, 200);
+    assert.equal((await login(m.email, PASSWORD)).status, 200);
     assert.equal((await call("/api/auth/setup-code/check", { json: { code: m.code } })).body.reason, "used");
     assert.deepEqual((await events(m.id)).map((e) => [e.kind, e.detail]).slice(-2), [["used", "web"], ["password", "web"]]);
-    const crossSite = await call("/api/auth/setup-code/claim", { json: { code: m.code, password: PASSWORD }, headers: { origin: "https://evil.example" } });
+    const { rows: [first] } = await db.query("select dm_vault_epoch from users where id = $1", [m.id]);
+    assert.equal(first.dm_vault_epoch, 0, "a first password isn't a reset");
+    const crossSite = await call("/api/auth/setup-code/claim", { json: { code: m.code, ...(await creds(PASSWORD)) }, headers: { origin: "https://evil.example" } });
     assert.equal(crossSite.status, 403);
   });
 
-  test("a new code at the door replaces a forgotten password", async () => {
+  test("a new code at the door replaces a forgotten password, and with it the Flux DM vault, as a reset does", async () => {
+    await db.query("update users set dm_vault = 'v1.AAAAAAAAAAAAAAAA.' || repeat('A', 64) where id = $1", [plain.id]);
+    const { rows: [before] } = await db.query("select dm_vault_epoch from users where id = $1", [plain.id]);
     const fresh = await call(`/api/admin/members/${plain.id}/code`, { method: "POST", cookie: founder.cookie });
-    const claimed = await call("/api/auth/setup-code/claim", { json: { code: fresh.body.code.digits, password: "a brand new password" } });
+    const check = await call("/api/auth/setup-code/check", { json: { code: fresh.body.code.digits } });
+    assert.equal(check.body.replaces, true, "the door says it replaces a password");
+    const claimed = await call("/api/auth/setup-code/claim", { json: { code: fresh.body.code.digits, ...(await creds("a brand new password")) } });
     assert.equal(claimed.status, 200, claimed.text);
     const email = `setup-member-${run}@example.test`;
-    assert.equal((await call("/api/auth/login", { json: { email, password: "a brand new password" } })).status, 200);
-    await db.query("update users set password_hash = $1 where id = $2", [await hashPassword(PASSWORD), plain.id]);
+    assert.equal((await login(email, "a brand new password")).status, 200);
+    assert.equal((await login(email, PASSWORD)).status, 401);
+    const { rows: [after] } = await db.query("select dm_vault, dm_vault_epoch from users where id = $1", [plain.id]);
+    assert.deepEqual(after, { dm_vault: null, dm_vault_epoch: before.dm_vault_epoch + 1 });
+    await setPassword(plain.id, PASSWORD);
   });
 
   test("one address gets 10 tries at the door in 10 minutes", async () => {

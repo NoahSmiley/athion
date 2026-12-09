@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { hashPassword } from "../../../../lib/auth/password";
+import { authKeyFor, insertKeyed, signIn } from "../test-support";
 
 const BASE = process.env.ATHION_TEST_URL ?? "";
 const DB_URL = process.env.ATHION_TEST_DATABASE_URL ?? "";
@@ -72,16 +72,22 @@ describe("re-auth codes", { skip }, () => {
 
   async function addMember(tag: string): Promise<Member> {
     const email = `reauth-${tag}-${run}@example.test`;
-    const { rows } = await db.query<{ id: string }>(
-      "insert into users (email, username, password_hash, display_name) values ($1, $2, $3, $4) returning id",
-      [email, `reauth-${tag}-${run}`, await hashPassword(PASSWORD), `Test ${tag}`],
-    );
-    const login = await call("/api/auth/login", { json: { email, password: PASSWORD } });
-    assert.equal(login.status, 200, login.text);
-    const cookie = login.headers.getSetCookie().find((c) => c.startsWith("auth_token="));
+    const made = await insertKeyed(db, { email, username: `reauth-${tag}-${run}`, password: PASSWORD, displayName: `Test ${tag}` });
+    const cookie = await signIn(email, PASSWORD);
     assert.ok(cookie, "sign-in sets the session cookie");
-    return { id: rows[0].id, email, cookie: cookie.split(";")[0] };
+    emailOf.set(cookie, email);
+    return { id: made.id, email, cookie };
   }
+
+  /** The signed-in account's email, by its session cookie: the page derives with that account's salt. */
+  const emailOf = new Map<string, string>();
+  /** authKeys by login and password: the salt for a login is stable, and Argon2id is slow. */
+  const keys = new Map<string, Promise<string>>();
+  const keyFor = (login: string, password: string) => {
+    const k = `${login.trim().toLowerCase()}\n${password}`;
+    if (!keys.has(k)) keys.set(k, authKeyFor(login, password));
+    return keys.get(k)!;
+  };
 
   /** Starts a code; `authorization` is the header Flux's server would send, `ip` the address it comes from. */
   async function initiate(json?: unknown, authorization?: string, ip?: string): Promise<Reply> {
@@ -110,12 +116,15 @@ describe("re-auth codes", { skip }, () => {
 
   const countCodes = async () => Number((await db.query("select count(*) from ide_auth_codes")).rows[0].count);
 
-  const confirm = (code: string, password: string, who: { cookie?: string; email?: string; ip?: string }) =>
-    call("/api/auth/ide/reauth", {
-      json: who.email ? { code, password, email: who.email } : { code, password },
+  /** Confirms as the page does: the authKey `password` derives for the signed-in account, or for `email`. */
+  const confirm = async (code: string, password: string, who: { cookie?: string; email?: string; ip?: string }) => {
+    const authKey = await keyFor(who.email ?? (who.cookie ? emailOf.get(who.cookie)! : "nobody@example.test"), password);
+    return call("/api/auth/ide/reauth", {
+      json: who.email ? { code, authKey, email: who.email } : { code, authKey },
       cookie: who.cookie,
       ip: who.ip,
     });
+  };
 
   /** Polls as Flux's server does (with its secret), or as anyone else (`authorization: null`). */
   const poll = (code: string, authorization: string | null = bearer) =>
@@ -438,14 +447,14 @@ describe("re-auth codes", { skip }, () => {
     assert.equal(eleventh.status, 429);
     assert.equal(eleventh.body.reason, "rate_limited");
     assert.ok(Number(eleventh.headers.get("retry-after")) > 0);
-    const login = await call("/api/auth/login", { json: { email: limited.email, password: PASSWORD }, ip });
+    const login = await call("/api/auth/login", { json: { login: limited.email, authKey: await keyFor(limited.email, PASSWORD) }, ip });
     assert.equal(login.status, 429, "signing in from that address is limited too");
   });
 
   test("requests from another site's page are refused", async () => {
     const code = await reauthCode();
     const res = await call("/api/auth/ide/reauth", {
-      json: { code, password: PASSWORD },
+      json: { code, authKey: await keyFor(member.email, PASSWORD) },
       cookie: member.cookie,
       headers: { origin: "https://evil.example" },
     });

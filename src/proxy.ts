@@ -6,8 +6,10 @@ const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 // athion.me is invite only. Visitors who aren't signed in get the door: "/"
 // shows the landing page, and every other page sends them to sign in and back.
 // Only these pages are open: the door itself, the policies, the status page,
-// Noah's Christmas list for family (and its watcher, which checks its own secret), and the two sign-in handoffs (TV
-// activation, app sign-in) that check the session themselves.
+// Noah's Christmas list for family (and its watcher, which checks its own secret), the two sign-in handoffs (TV
+// activation, app sign-in) that check the session themselves, and Flux's download links, which only redirect to
+// installers already public under /dl and are of no use without an account; a member holding a setup code gets
+// Flux from the door before they have a password.
 const PUBLIC_PATHS = new Set<string>([
   "/",
   "/welcome",
@@ -32,6 +34,7 @@ const PUBLIC_PREFIXES = [
   "/favicon",
   "/robots",
   "/auth/",
+  "/download/flux/",
 ];
 const REDIRECT_HOSTS = new Set(["prime.athion.me", "labs.athion.me"]);
 

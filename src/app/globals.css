@@ -194,6 +194,9 @@ html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
 .door-primary:disabled { opacity: 0.55; cursor: default; }
 .door-enter { margin-top: 36px; }
 .door-fine { margin: 2px 0 0; color: rgba(255, 255, 255, 0.5); font-size: 13px; line-height: 20px; }
+.door-flux { margin-top: 28px; }
+.door-flux a { color: rgba(255, 255, 255, 0.85); text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.3); text-underline-offset: 3px; transition: color 0.25s, text-decoration-color 0.25s; }
+.door-flux a:hover { color: #fff; text-decoration-color: rgba(255, 255, 255, 0.7); }
 
 
 

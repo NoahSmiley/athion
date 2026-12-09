@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SendArrow } from "@/components/oai/icons";
+import { platformOf, type Platform } from "@/lib/platform";
 
 // The front door: one panel that introduces Athion with a discreet way in for
 // people holding an invitation, opens an accepted invitation into the account
 // form, signs a member in, or greets a new member by number. The landing page,
 // /signup and /login all render it, so they are the same place. The same field
 // takes a setup code (12 digits, from the owner, for an account he made): its
-// member chooses a password and is signed in.
+// member chooses a password and is signed in, or downloads Flux and types the
+// same code there (checking it here doesn't use it up).
 
 export type DoorMode = "code" | "join" | "claim" | "signin" | "welcome";
 
@@ -68,6 +70,9 @@ export function Door({
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(0);
   const [seat, setSeat] = useState<number | null>(null);
+  // Read after mounting, so the server's render and the browser's first one agree.
+  const [platform, setPlatform] = useState<Platform | null>(null);
+  useEffect(() => setPlatform(platformOf(navigator.userAgent)), []);
   const codeRef = useRef<HTMLInputElement>(null);
   const firstRef = useRef<HTMLInputElement>(null);
   const checked = useRef(false);
@@ -309,6 +314,17 @@ export function Door({
               {busy ? "Signing in…" : "Continue"}
             </button>
           </form>
+          <p className="door-fine door-flux">
+            Here for Flux?{" "}
+            {platform ? (
+              <a href={`/download/flux/${platform}`}>Download it for {platform === "mac" ? "Mac" : "Windows"}</a>
+            ) : (
+              <>
+                Download it for <a href="/download/flux/mac">Mac</a> or <a href="/download/flux/windows">Windows</a>
+              </>
+            )}
+            , then type this same code when it opens. No password needed.
+          </p>
         </>
       )}
 

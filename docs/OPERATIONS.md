@@ -90,11 +90,14 @@ are unchanged on the wire; the pages those links open now derive the password in
 1. Back up the users table: `pg_dump "$DATABASE_URL" -t users -Fc -f users-before-0022.dump`.
    It holds every member's bcrypt hash: keep it only until step 6, on the database host, readable
    by root only.
-2. Apply the migration (the running release ignores the new columns, so it can go first):
-   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0022_password_vault.sql`.
-   It adds `kdf_salt`, `kdf_params`, `web_auth_key_hash`, `flux_auth_key_hash`, `dm_vault`,
+2. Apply the migrations, in order (the running release ignores the new columns, so they can go
+   first):
+   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0022_password_vault.sql`, then
+   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0023_session_generation.sql`.
+   0022 adds `kdf_salt`, `kdf_params`, `web_auth_key_hash`, `flux_auth_key_hash`, `dm_vault`,
    `dm_vault_updated_at` (null on every existing row) and `dm_vault_epoch` (0), with five check
-   constraints. `password_hash` is left as it is.
+   constraints. `password_hash` is left as it is. 0023 adds `session_generation` (0 on every row):
+   athion.me sessions end when the password changes (`docs/PASSWORD_VAULT.md`, section 3b).
 3. Environment: `PRELOGIN_SECRET` (new, optional): the key for the made-up salts that pre-login
    gives logins with no keyed account. If set it must be 32 or more characters
    (`openssl rand -hex 32`); if unset, Athion derives one from `JWT_SECRET` with HKDF-SHA256 (info
@@ -121,7 +124,8 @@ are unchanged on the wire; the pages those links open now derive the password in
    removes.
 7. Then deploy Flux's server and app.
 
-What members see: website sessions already signed in keep working. Each account upgrades the
+What members see: website sessions already signed in keep working until that account's password
+next changes (the upgrade included, which ends its other sessions). Each account upgrades the
 next time its member signs in on athion.me (or changes their password in Settings): one screen
 asks for the current password and a new one twice; the current one goes to Athion this last time
 to be checked against the bcrypt hash, and Athion keeps only verifiers of the new password's keys.
@@ -132,6 +136,21 @@ A member who sets their password in Flux next signs in on athion.me with one ext
 emails them a link, and they type the password once more on its page (athion.me's key is never
 set through Flux; `docs/PASSWORD_VAULT.md`, section 3a). Those emails go out through `sendMail`
 like resets, so `RESEND_API_KEY` must be set for them to arrive.
+
+When one doesn't arrive (mail unset or lost; the founder too), have the member sign in on
+athion.me once with the password they set in Flux, then on the server, in the release directory
+with the production environment loaded (`DATABASE_URL`, `NEXT_PUBLIC_SITE_URL`; a `.env.local`
+there is read if present):
+
+    npm run web-key:link -- member@example.com
+
+It prints a fresh copy of the waiting link, valid 30 minutes and once, to hand over another way.
+The link's page still asks for that password and finishes only for it, so the printed link alone
+signs nobody in. It says so when no link is waiting or the account doesn't need one.
+
+A password changed or reset anywhere (athion.me, Flux, a reset email, a setup code at the door)
+ends every athion.me session of that account, on every browser; the browser that changed it in
+Settings stays signed in with a new session.
 
 Rolling back: the previous release ignores the new columns, but it signs in only with
 `password_hash`, which upgraded and new accounts no longer have. After a rollback those members

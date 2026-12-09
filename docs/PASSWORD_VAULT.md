@@ -1,4 +1,4 @@
-# Athion password and the Flux DM vault (contract, rounds 7 and 8)
+# Athion password and the Flux DM vault (contract, rounds 7 to 9)
 
 Updated: 2026-12-08
 
@@ -128,6 +128,38 @@ verifier": without it, Flux's server could ask for a link bound to a webKey of i
 fluxKey) and a member who opens an email they didn't expect would install that webKey. With it,
 the link finishes only for the password it was asked with, which Flux's server doesn't have.
 
+When the email doesn't arrive (mail not configured, or lost), the owner's fallback is a command
+run on the server by someone with shell access and the production environment
+(`scripts/web-key-link.ts`):
+
+    npm run web-key:link -- <email>
+
+The member first signs in on athion.me with the password they set in Flux, which makes the link
+(and tries to email it). The command gives that waiting link a fresh token, valid 30 minutes, and
+prints it, to hand over another way. Nothing else changes: the link is still bound to the same
+webKey and salt, and its page still asks for the password, so the printed link alone signs nobody
+in, and whoever runs the command learns nothing that does. It refuses an account that doesn't
+need it (its password signs in on athion.me directly) and says so when no link is waiting. This
+keeps "a password set in Flux stops opening athion.me until it is finished there", which refusing
+to clear the web verifier when mail isn't configured would lose; a failed mail can't lock the
+founder out, since he has the shell.
+
+## 3b. athion.me sessions end on a password change or reset
+
+Every user has a session generation (`users.session_generation`, migration 0023), and every
+athion.me session token carries the generation it was made at (`gen`). A token whose generation
+is below the user's is no session: `src/proxy.ts` checks it on every request (pages and APIs) and
+`getSession` on every read, so the stateless token dies everywhere at once. Tokens from before
+generations carry none and count as 0, so sessions already signed in at deploy keep working.
+
+The generation goes up, in the same write as the new password, on: a password change on athion.me,
+a reset by email, the one-time upgrade, a setup code claimed over a password, a password change or
+first password through Flux's routes (which clear the web verifier), and every other vault drop
+(all of them drop it, through one helper). The browser that changed its own password in Settings
+gets a new session at the new generation; one that claimed a setup code, chose a first password,
+upgraded or finished the emailed link is signed in afresh. App sessions minted through
+`ide/approve` are Flux's, not these, and are unchanged.
+
 ## 4. Password rules v1
 
 Checked by every client where a password is set or changed; Athion can't (it never has the
@@ -200,9 +232,11 @@ one: 401 `{ reason: "app_secret" }` with `WWW-Authenticate: Bearer`; that is the
 Every body may carry `clientAddress` (the member's address as Flux saw it, a string of up to 64
 characters, else 400; used only to count requests by). Every key-checking route except `login`
 takes `session` (required, 400 otherwise): the asking Flux session's id, base64url of the SHA-256
-of its session token, 43 characters; and `sealed` (optional; true or false, else 400): true only
-when that session's computer is sealed in the account's latest key backup. `authKey` is always the
-fluxKey.
+of its session token, 43 characters; `sealed` (optional; true or false, else 400): true only when
+that session's computer is sealed in the account's latest key backup; `device` (optional, only
+with `sealed: true`, else 400): base64url of the SHA-256 of that computer's id, 43 characters; and
+`proven` (optional; true or false, else 400): true when the session proved the password (section
+7). `authKey` is always the fluxKey.
 
 | route | body | answers |
 | --- | --- | --- |
@@ -230,18 +264,28 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
   Flux's routes (`clientAddress`; without one, one shared bucket). Every per-address bucket on
   athion.me (setup codes, resets, invitations, device codes) counts IPv6 by /64.
 - Per account: FAILURES only, counted after the address bucket let the request through, and only
-  for a wrong key or old password (a malformed body, a 409 or a 429 counts nothing). A request is
-  refused 429 while its failure bucket is full, before the key is checked.
+  for a wrong key or old password (a malformed body, a 409 or a 429 counts nothing).
   - athion.me (sign-in, upgrade, settings, app confirm, the finishing link): one bucket per
-    account, 25 per 15 minutes.
-  - Flux `login` (no session): one bucket per account, 25 per 15 minutes, apart from athion.me's.
-  - Flux `confirm`, `vault`, `vault-replace`, `password`: one bucket per (account, `session`), 10
-    per 15 minutes; unless `sealed: true`, ALSO the account's bucket that `login` uses (25), so
-    sessions anyone signed in can mint (approving sign-in codes) share one budget; and, sealed or
-    not, an overall cap per account of 100 per 15 minutes across all of Flux's checks (it bounds a
-    hostile Flux server that invents sessions or calls every one sealed). A check is refused when
-    any bucket it counts in is full. A computer sealed in the latest backup is the member's own, so
-    no other session or address can hold it off.
+    account, 25 per 15 minutes; a check is refused while it is full.
+  - Flux, keyholder checks: a session check (`confirm`, `vault`, `vault-replace`, `password`) with
+    `sealed: true` (the session's computer is sealed in the account's latest key backup) or
+    `proven: true` (the session proved the password: made by signing in with it, or Athion already
+    accepted a key from it). Each has its own 10 wrong keys per 15 minutes, keyed by `device` when
+    sealed and given (many sessions minted on one stolen computer are still one computer), else by
+    `session`; and the account's keyholder cap of 100 per 15 minutes bounds an app (a leaked
+    secret) that calls every session sealed or proven. A keyholder check is refused while either is
+    full, and never counts in, nor waits on, the buckets below. Nobody without the password or one
+    of the member's computers can add to these, so anonymous guessing never holds a keyholder off.
+  - Flux, every other check (`login`, which has no session; sessions neither sealed nor proven):
+    the account's shared bucket, 25 per 15 minutes, which NEVER refuses a check by itself. While
+    it is full, an address (/64, or an IPv4 address) that already has a wrong key on this account
+    in the window is refused before the key is looked at, and so is a /48 with 2 or more; a fresh
+    address still gets its check, and a correct key from it goes through. So 25 wrong sign-ins by
+    anyone who knows an email hold off only the addresses that made them. The others' cap, 100 per
+    15 minutes per account (the shared 25 included), is refused while full: it keeps a leaked app
+    secret, which can name any address, at 100 guesses per account per 15 minutes on this path;
+    reaching it takes wrong keys from 75 or more /64s in 38 or more /48s (or IPv4 addresses), after
+    the 25.
 - Flux-wide ceilings count only requests their address bucket let through: key checks 600 a
   minute, prelogin 6000 a minute, `first-password` 120 a minute, `vault-status` 600 a minute. Each
   also counts per IPv6 /48 first: one /48 gets at most a tenth of any ceiling, and a request its
@@ -273,6 +317,10 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
    know which, and asking first would say so).
 9. `sealed` that isn't a boolean is a 400; `ide/approve` counts every approval request with a
    well-formed code, used or not.
+10. `proven` that isn't a boolean is a 400, and so is a `device` that isn't 43 characters of
+    base64url or comes without `sealed: true` (the contract has Flux send it only then).
+    `recordAppPasswordFailure` takes the member address as its last parameter (after `device`);
+    without one it records no address, so the under-attack rule can't hold that address off.
 
 ## 9. What still says whether an account exists
 
@@ -297,7 +345,9 @@ remains:
 - `src/lib/auth/accounts.ts`: pre-login, key checks per audience, the upgrade, password changes,
   the vault (create, replace, drop).
 - `src/lib/auth/web-key.ts`: the emailed link that finishes athion.me's key after a password set
-  in Flux; `src/app/(main)/auth/finish-sign-in/`: its page.
+  in Flux; `src/app/(main)/auth/finish-sign-in/`: its page; `scripts/web-key-link.ts`: the owner's
+  fallback when the email doesn't arrive.
+- `src/lib/auth/session.ts`, `src/lib/auth/session-generation.ts`: session generations.
 - `src/lib/rate-limit.ts`: every limit above (no imports: the review's test loads it as is).
 - `src/components/password/`: what pages do in the browser, and the risk wording.
 - `src/lib/csp.ts`: the Content-Security-Policy every page gets, set by `src/proxy.ts`.

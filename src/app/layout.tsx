@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./vendor/openai.css";
 import "./globals.css";
+import { DOCUMENT_WIDTH_SCRIPT } from "@/lib/csp";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://athion.me"),
@@ -17,8 +18,9 @@ export const viewport: Viewport = {
 };
 
 // openai.com sets these on <html> and keeps --document-width in step with the
-// window; their grid, gutters and media widths are computed from it.
-const documentWidth = `(function(){var d=document.documentElement;function u(){d.style.setProperty('--document-width',d.clientWidth+'px')}u();addEventListener('resize',u)})()`;
+// window; their grid, gutters and media widths are computed from it. The script is
+// allowed by its hash on the pages with a Content-Security-Policy (lib/csp.ts).
+const documentWidth = DOCUMENT_WIDTH_SCRIPT;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

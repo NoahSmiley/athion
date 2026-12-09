@@ -7,7 +7,7 @@ import { FIRST_PASSWORD_REFUSALS, firstPasswordLimit } from "../refusals";
 /**
  * POST { token }: whose a first-password token is, if it can still choose their password, so the
  * page can say "Choose a password for riley@example.com" and otherwise ask for the password as
- * usual. `{ ok, account: { name, email } }`, or `{ error, reason }` as POST ../ refuses.
+ * usual. `{ ok, account: { name, email, username } }`, or `{ error, reason }` as POST ../ refuses.
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -21,5 +21,6 @@ export async function POST(request: Request) {
     const { status, body: reply } = FIRST_PASSWORD_REFUSALS[state.reason];
     return NextResponse.json(reply, { status });
   }
-  return NextResponse.json({ ok: true, account: { name: state.member.name, email: state.member.email } });
+  // The username is for the password rules: a password can't contain it.
+  return NextResponse.json({ ok: true, account: { name: state.member.name, email: state.member.email, username: state.member.username } });
 }

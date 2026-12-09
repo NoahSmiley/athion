@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { checkFirstPassword, chooseFirstPassword, takeFragmentToken, type Account } from "@/components/first-password";
+import { PasswordError, checkNewPassword, newPasswordKeys, preloadPasswordRules } from "@/components/password/client";
+import { PasswordRisks } from "@/components/password/risks";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-rules";
 
 const input = { width: "100%", fontFamily: "inherit", fontSize: 13, padding: "6px 8px", marginTop: 4, boxSizing: "border-box" as const };
 const button = { fontFamily: "inherit", fontSize: 13, padding: "6px 12px", cursor: "pointer", marginTop: 4, alignSelf: "flex-start" as const };
@@ -26,6 +29,7 @@ export function ChooseForm() {
       setPhase({ kind: "closed", message: GONE });
       return;
     }
+    preloadPasswordRules();
     void checkFirstPassword(token).then((r) =>
       setPhase(r.ok ? { kind: "choose", token, account: r.account } : { kind: "closed", message: r.error }),
     );
@@ -48,16 +52,28 @@ export function ChooseForm() {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = await chooseFirstPassword(phase.token, password);
-    setBusy(false);
-    if (r.ok) setPhase({ kind: "done", account: r.account });
-    else if (r.reason === "invalid" || r.reason === "has_password") setPhase({ kind: "closed", message: r.error });
-    else setError(r.error);
+    try {
+      const rules = await checkNewPassword(password, { email: phase.account.email, username: phase.account.username });
+      if (!rules.ok) {
+        setBusy(false);
+        setError(rules.message);
+        return;
+      }
+      const { credentials } = await newPasswordKeys(password);
+      const r = await chooseFirstPassword(phase.token, credentials);
+      setBusy(false);
+      if (r.ok) setPhase({ kind: "done", account: r.account });
+      else if (r.reason === "invalid" || r.reason === "has_password") setPhase({ kind: "closed", message: r.error });
+      else setError(r.error);
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof PasswordError ? err.message : "Something went wrong. Try again.");
+    }
   };
 
   return (
     <>
-      <p className="muted">For {phase.account.email}. You&apos;ll use it to sign in to Athion, Volumes and Prime.</p>
+      <p className="muted">For {phase.account.email}. You&apos;ll use it to sign in to Athion, Flux, Volumes and Prime.</p>
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
         {error && (
           <p role="alert" style={{ color: "#c44", margin: 0 }}>
@@ -73,10 +89,10 @@ export function ChooseForm() {
             id="first-password"
             type="password"
             required
-            minLength={8}
+            minLength={MIN_PASSWORD_LENGTH}
             autoFocus
             autoComplete="new-password"
-            placeholder="At least 8 characters"
+            placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             style={input}
@@ -86,6 +102,7 @@ export function ChooseForm() {
           {busy ? "Saving…" : "Choose password"}
         </button>
       </form>
+      <PasswordRisks className="muted" style={{ marginTop: 24, fontSize: 12 }} />
     </>
   );
 }

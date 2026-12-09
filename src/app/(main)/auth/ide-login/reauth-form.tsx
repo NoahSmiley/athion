@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { checkFirstPassword, chooseFirstPassword, takeFragmentToken, type Account } from "@/components/first-password";
+import { PasswordError, checkNewPassword, keysFor, newPasswordKeys, postJson, preloadPasswordRules } from "@/components/password/client";
+import { PasswordRisks } from "@/components/password/risks";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-rules";
 
 const input = { width: "100%", fontFamily: "inherit", fontSize: 13, padding: "6px 8px", marginTop: 4, boxSizing: "border-box" as const };
 const button = { fontFamily: "inherit", fontSize: 13, padding: "6px 12px", cursor: "pointer", marginTop: 4, alignSelf: "flex-start" as const };
@@ -18,6 +21,8 @@ const triesLeft = (n: number) => (n === 1 ? "You can try once more." : `You can 
 // A member who joined with a setup code has none: their app opens this page with a token in
 // the fragment (#first=…), and they choose a password here instead. It is set with the token,
 // which signs the browser in, and then confirms the code through the same password check.
+// Either way the password stays in the page: it sends the authKey derived from it
+// (components/password/client.ts).
 export function ReauthForm({ code, appName, account }: { code: string; appName: string; account: Account | null }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,6 +38,7 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
   useEffect(() => {
     const token = takeFragmentToken("first");
     if (!token) return;
+    preloadPasswordRules();
     setFirst({ token, account: null });
     void checkFirstPassword(token).then((r) => {
       setFirst(r.ok ? { token, account: r.account } : null);
@@ -54,30 +60,49 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
     e.preventDefault();
     setBusy(true);
     setError(null);
-    if (first) {
-      const chosen = await chooseFirstPassword(first.token, password);
-      if (!chosen.ok) {
-        setBusy(false);
-        setError(chosen.error);
-        // Spent, or a password was chosen meanwhile: the usual form, which asks for it.
-        if (chosen.reason === "invalid" || chosen.reason === "has_password") {
-          setFirst(null);
-          setPassword("");
+    let res: Awaited<ReturnType<typeof postJson>>;
+    try {
+      let authKey: string;
+      if (first) {
+        const account = first.account;
+        const rules = await checkNewPassword(password, { email: account?.email, username: account?.username });
+        if (!rules.ok) {
+          setBusy(false);
+          setError(rules.message);
+          return;
         }
-        return;
+        const { credentials } = await newPasswordKeys(password);
+        const chosen = await chooseFirstPassword(first.token, credentials);
+        if (!chosen.ok) {
+          setBusy(false);
+          setError(chosen.error);
+          // Spent, or a password was chosen meanwhile: the usual form, which asks for it.
+          if (chosen.reason === "invalid" || chosen.reason === "has_password") {
+            setFirst(null);
+            setPassword("");
+          }
+          return;
+        }
+        setFirst(null);
+        setSignedIn(chosen.account);
+        authKey = credentials.authKey;
+      } else {
+        authKey = (await keysFor(signedIn ? signedIn.email : email, password)).authKey;
       }
-      setFirst(null);
-      setSignedIn(chosen.account);
+      // Signed in now if a password was just chosen: it is checked like anyone's.
+      const send = (extra: Record<string, unknown> = {}) =>
+        postJson("/api/auth/ide/reauth", { code, authKey, ...(signedIn || first ? {} : { email }), ...extra });
+      res = await send();
+      // An account from before Athion stopped receiving passwords: sent once more, it moves over.
+      if (res.status === 409 && res.body?.reason === "upgrade") res = await send({ password });
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof PasswordError ? err.message : "Something went wrong. Try again.");
+      return;
     }
-    // Signed in now if a password was just chosen: it is checked like anyone's.
-    const res = await fetch("/api/auth/ide/reauth", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(signedIn || first ? { code, password } : { code, email, password }),
-    }).catch(() => null);
-    const body = await res?.json().catch(() => null);
+    const body = res.body as { account?: Account; reason?: string; error?: string; attemptsLeft?: number } | null;
     setBusy(false);
-    if (res?.ok && body?.account) {
+    if (res.ok && body?.account) {
       setOutcome({ kind: "confirmed", as: body.account });
       return;
     }
@@ -92,7 +117,7 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
         setError(`Your account doesn't have a password yet. Set one with Forgot password, then start again from ${appName}.`);
         return;
       case "wrong_password":
-        setError(`${body.error} ${triesLeft(body.attemptsLeft)}`);
+        setError(`${body.error} ${triesLeft(body.attemptsLeft ?? 0)}`);
         setPassword("");
         passwordRef.current?.focus();
         return;
@@ -132,7 +157,7 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
               type="email"
               required
               autoFocus
-              autoComplete="email"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               style={input}
@@ -148,8 +173,8 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
             ref={passwordRef}
             type="password"
             required
-            minLength={first ? 8 : undefined}
-            placeholder={first ? "At least 8 characters" : undefined}
+            minLength={first ? MIN_PASSWORD_LENGTH : undefined}
+            placeholder={first ? `At least ${MIN_PASSWORD_LENGTH} characters` : undefined}
             autoFocus={!!signedIn || !!first}
             autoComplete={first ? "new-password" : "current-password"}
             value={password}
@@ -166,6 +191,7 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
           </p>
         )}
       </form>
+      {first && <PasswordRisks className="muted" style={{ marginTop: 24, fontSize: 12 }} />}
       {signedIn && !first && (
         <p className="muted" style={{ marginTop: 24 }}>
           Not you? Sign out from the menu above, then open the link again.

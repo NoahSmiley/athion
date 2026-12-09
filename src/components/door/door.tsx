@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SendArrow } from "@/components/oai/icons";
+import { PasswordError, checkNewPassword, newPasswordKeys, postJson, preloadPasswordRules, signIn as signInWith } from "@/components/password/client";
+import { LOSES_MESSAGES, RISKS_SHORT } from "@/components/password/risks";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-rules";
 import { platformOf, type Platform } from "@/lib/platform";
 
 // The front door: one panel that introduces Athion with a discreet way in for
@@ -11,11 +14,20 @@ import { platformOf, type Platform } from "@/lib/platform";
 // takes a setup code (12 digits, from the owner, for an account he made): its
 // member chooses a password and is signed in, or downloads Flux and types the
 // same code there (checking it here doesn't use it up).
+//
+// Passwords never leave the page: it derives an authKey from them and sends that
+// (components/password/client.ts). A new one is checked against the password
+// rules first, and the page says plainly what choosing it means.
 
 export type DoorMode = "code" | "join" | "claim" | "signin" | "welcome";
 
 type Invite = { code: string; from: string | null; expiresAt: string };
-type Claim = { code: string; name: string | null; email: string };
+type Claim = { code: string; name: string | null; email: string; username: string | null; replaces: boolean };
+
+const AT_LEAST = `At least ${MIN_PASSWORD_LENGTH} characters`;
+/** The username signup makes from a name (lib/username.ts, slugify), for the password rules. */
+const usernameFrom = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+const messageOf = (e: unknown) => (e instanceof PasswordError ? e.message : "Something went wrong. Try again.");
 
 /** A setup code rather than an invitation: 12 digits, spaces and dashes aside (lib/setup-codes.ts). */
 const isSetupCode = (value: string) => /^\d{12}$/.test(value.replace(/[\s-]/g, ""));
@@ -93,9 +105,10 @@ export function Door({
         const r = await fetch("/api/auth/setup-code/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c }) });
         const d = await r.json();
         if (!r.ok) return fail(d.error ?? "That code isn't right.");
-        setClaim({ code: c, name: d.name, email: d.email });
+        setClaim({ code: c, name: d.name, email: d.email, username: d.username ?? null, replaces: d.replaces === true });
         setBusy(false);
         setMode("claim");
+        preloadPasswordRules();
         window.dispatchEvent(new Event("athion:unlock"));
         return;
       }
@@ -105,6 +118,7 @@ export function Door({
       setInvite({ code: c, from: d.from, expiresAt: d.expiresAt });
       setBusy(false);
       setMode("join");
+      preloadPasswordRules();
       window.dispatchEvent(new Event("athion:unlock"));
     } catch {
       fail("Something went wrong. Try again.");
@@ -143,19 +157,18 @@ export function Door({
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/api/auth/setup-code/claim", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: claim.code, password }),
-      });
-      const d = await r.json();
-      if (!r.ok) return fail(d.error ?? "Couldn't sign you in.");
+      const rules = await checkNewPassword(password, { email: claim.email, username: claim.username });
+      if (!rules.ok) return fail(rules.message);
+      const { credentials } = await newPasswordKeys(password);
+      const r = await postJson("/api/auth/setup-code/claim", { code: claim.code, ...credentials });
+      const d = r.body ?? {};
+      if (!r.ok) return fail(typeof d.error === "string" ? d.error : "Couldn't sign you in.");
       setSeat(typeof d.memberNumber === "number" ? d.memberNumber : null);
-      setName(d.name ?? claim.name ?? "");
+      setName(typeof d.name === "string" ? d.name : claim.name ?? "");
       setBusy(false);
       setMode("welcome");
-    } catch {
-      fail("Something went wrong. Try again.");
+    } catch (err) {
+      fail(messageOf(err));
     }
   };
 
@@ -169,19 +182,18 @@ export function Door({
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/api/auth/signup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, displayName: name, inviteCode: invite.code }),
-      });
-      const d = await r.json();
-      if (!r.ok) return fail(d.error ?? "Couldn't create the account.");
+      const rules = await checkNewPassword(password, { email, username: usernameFrom(name) });
+      if (!rules.ok) return fail(rules.message);
+      const { credentials } = await newPasswordKeys(password);
+      const r = await postJson("/api/auth/signup", { email, displayName: name, inviteCode: invite.code, ...credentials });
+      const d = r.body ?? {};
+      if (!r.ok) return fail(typeof d.error === "string" ? d.error : "Couldn't create the account.");
       setSeat(typeof d.memberNumber === "number" ? d.memberNumber : null);
       setBusy(false);
       setMode("welcome");
       window.dispatchEvent(new Event("athion:unlock"));
-    } catch {
-      fail("Something went wrong. Try again.");
+    } catch (err) {
+      fail(messageOf(err));
     }
   };
 
@@ -190,14 +202,12 @@ export function Door({
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
-      const d = await r.json();
-      if (!r.ok) return fail(d.error ?? "Couldn't sign in.");
+      await signInWith(email, password);
       window.dispatchEvent(new Event("athion:unlock"));
       // A hard navigation so the shell re-reads the session.
       window.setTimeout(() => (window.location.href = safeTarget(redirect)), 380);
-    } catch {
-      fail("Something went wrong. Try again.");
+    } catch (err) {
+      fail(messageOf(err));
     }
   };
 
@@ -275,7 +285,7 @@ export function Door({
             </label>
             <label>
               <span>Password</span>
-              <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder="At least 8 characters" />
+              <input type="password" required minLength={MIN_PASSWORD_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder={AT_LEAST} />
             </label>
             <p className="door-status" role="status" aria-live="polite">
               {error || " "}
@@ -283,6 +293,7 @@ export function Door({
             <button type="submit" className="door-primary" disabled={busy}>
               {busy ? "Preparing your account…" : "Accept invitation"}
             </button>
+            <p className="door-fine">{RISKS_SHORT}</p>
             <p className="door-fine">What you play, read and watch belongs to you. Nothing you do is shown to anyone else.</p>
           </form>
         </>
@@ -291,7 +302,9 @@ export function Door({
       {mode === "claim" && claim && (
         <>
           <h1 className="door-title door-title-sm">{claim.name ? `Welcome, ${claim.name}.` : "Welcome."}</h1>
-          <p className="door-lede">Choose a password for {claim.email}.</p>
+          <p className="door-lede">
+            {claim.replaces ? `Choose a new password for ${claim.email}. It replaces the one you have now.` : `Choose a password for ${claim.email}.`}
+          </p>
           <form className="door-form" onSubmit={choose}>
             <input type="email" autoComplete="username" value={claim.email} readOnly hidden />
             <label>
@@ -300,11 +313,11 @@ export function Door({
                 ref={firstRef}
                 type="password"
                 required
-                minLength={8}
+                minLength={MIN_PASSWORD_LENGTH}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="new-password"
-                placeholder="At least 8 characters"
+                placeholder={AT_LEAST}
               />
             </label>
             <p className="door-status" role="status" aria-live="polite">
@@ -313,6 +326,8 @@ export function Door({
             <button type="submit" className="door-primary" disabled={busy}>
               {busy ? "Signing in…" : "Continue"}
             </button>
+            {claim.replaces && <p className="door-fine">{LOSES_MESSAGES}</p>}
+            <p className="door-fine">{RISKS_SHORT}</p>
           </form>
           <p className="door-fine door-flux">
             Here for Flux?{" "}
@@ -323,7 +338,7 @@ export function Door({
                 Download it for <a href="/download/flux/mac">Mac</a> or <a href="/download/flux/windows">Windows</a>
               </>
             )}
-            , then type this same code when it opens. No password needed.
+            , then type this same code when it opens; Flux then asks you to choose a password.
           </p>
         </>
       )}
@@ -345,8 +360,18 @@ export function Door({
           <p className="door-lede">{reset ? "Your password has been updated." : going ? `Sign in to continue to ${going}.` : "Sign in to Athion."}</p>
           <form className="door-form" onSubmit={signIn}>
             <label>
-              <span>Email</span>
-              <input ref={firstRef} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+              <span>Email or username</span>
+              <input
+                ref={firstRef}
+                type="text"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
             </label>
             <label>
               <span>Password</span>

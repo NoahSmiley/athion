@@ -1,6 +1,6 @@
 # Athion operations
 
-Updated: 2026-08-16
+Updated: 2026-12-08
 
 ## Scope
 
@@ -11,6 +11,9 @@ This repository serves only:
 - members the founder adds (Admin > Accounts): an account with no password and a one-time
   setup code that signs them in to Flux (redeemed by Flux's server with `IDE_APP_SECRET_FLUX`)
   or at the door, where they choose a password (`src/lib/setup-codes.ts`, migration 0018);
+- passwords Athion never receives: pages and apps send an authKey derived from the password, and
+  Athion stores Flux's DM vault without being able to open it (`docs/PASSWORD_VAULT.md`,
+  migration 0022);
 - the Prime authentication and media proxy APIs;
 - a small public status page; and
 - health checks.
@@ -33,6 +36,33 @@ npm audit --omit=dev
 Database-backed pages require a reachable Postgres instance through
 `DATABASE_URL`. Do not point ordinary local development at production data.
 
+Tests run with Node's runner:
+
+```sh
+npm run typecheck
+node --import tsx --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/rack/*.test.ts \
+  "src/app/download/*/*/route.test.ts" src/app/api/auth/ide/initiate/*.test.ts
+```
+
+The end-to-end suites (`src/app/api/auth/password-vault.test.ts`, `flux/flux.test.ts`,
+`ide/reauth.test.ts`, `setup-code/setup-code.test.ts`) need a running Athion and a throwaway
+Postgres on this machine with every migration applied; they skip themselves otherwise. Start the
+server with `IDE_APP_SECRET_FLUX` and `JWT_SECRET` set, then pass the same values:
+
+```sh
+ATHION_TEST_URL=http://127.0.0.1:4860 \
+ATHION_TEST_DATABASE_URL=postgres://athion@127.0.0.1:4861/athion_test \
+ATHION_TEST_APP_SECRET=<IDE_APP_SECRET_FLUX> ATHION_TEST_JWT_SECRET=<JWT_SECRET> \
+node --import tsx --test --test-concurrency=1 src/app/api/auth/password-vault.test.ts \
+  src/app/api/auth/flux/flux.test.ts src/app/api/auth/ide/reauth.test.ts \
+  src/app/api/auth/setup-code/setup-code.test.ts
+```
+
+`next start` connects to Postgres over TLS (NODE_ENV=production), so a local test database needs
+`ssl=on` with any self-signed certificate; `next dev` doesn't. The setup-code suite uses up the
+server's failed-code budget for the hour and the Flux suite one account's sign-in limit: restart
+the server to run them again.
+
 ## Production
 
 The Next.js app runs as `athion.service` in the Athion web container. Caddy
@@ -48,3 +78,45 @@ Deployments should:
 
 Secrets belong only in the production environment file or secret manager. No
 passwords, API keys, tokens, or private keys belong in this repository.
+
+## Deploying the password change (migration 0022)
+
+Athion stops receiving passwords (`docs/PASSWORD_VAULT.md`). Athion goes first: Flux's new
+sign-in calls `/api/auth/flux/*`, which only this release has. Flux releases from before keep
+working against it (their sign-in codes, setup codes and confirm links are unchanged on the wire;
+the pages those links open now derive the password in the browser).
+
+1. Back up the users table: `pg_dump "$DATABASE_URL" -t users -Fc -f users-before-0022.dump`.
+2. Apply the migration (the running release ignores the new columns, so it can go first):
+   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0022_password_vault.sql`.
+   It adds `kdf_salt`, `kdf_params`, `auth_key_hash`, `dm_vault`, `dm_vault_updated_at` (null on
+   every existing row) and `dm_vault_epoch` (0), with four check constraints. `password_hash` is
+   left as it is.
+3. Environment: `PRELOGIN_SECRET` (new, optional): the key for the made-up salts that pre-login
+   gives logins with no account. If set it must be 32 or more characters (`openssl rand -hex 32`);
+   if unset, Athion derives one from `JWT_SECRET` with HKDF-SHA256 (info
+   `athion-prelogin-secret-v1`), which is stable as long as `JWT_SECRET` is. Decide once: changing
+   it (or `JWT_SECRET` while it is unset) changes every made-up salt, which lets someone who
+   recorded them before tell real accounts from made-up ones. `IDE_APP_SECRET_FLUX` must be set
+   (32+ characters), as for setup codes.
+4. `npm ci` (adds `hash-wasm` 4.12.0), `npm run build`, then restart `athion.service`.
+5. Verify, besides the usual checks:
+   - `curl -sI https://athion.me/login` shows a `content-security-policy` with a nonce and
+     `'wasm-unsafe-eval'`;
+   - signing in on athion.me with the founder account works, and upgrades it:
+     `select password_hash is null, auth_key_hash is not null from users where role = 'founder'`
+     gives `t, t`;
+   - `curl -s -X POST https://athion.me/api/auth/flux/prelogin -H "Authorization: Bearer $IDE_APP_SECRET_FLUX" -H 'content-type: application/json' -d '{"login":"nobody@example.com"}'`
+     answers `{ salt, kdf }`, and the same without the header answers 401.
+6. Then deploy Flux's server and app.
+
+What members see: website sessions already signed in keep working. Each account upgrades the
+next time its member signs in on athion.me (or confirms an app's request there, or changes their
+password in Settings): the page sends the password one last time, Athion checks it against the
+bcrypt hash and keeps only the authKey's hash. Until then Flux's new sign-in answers "sign in
+once on athion.me". Accounts from before keep their old password even if it is shorter than the
+new rules; the rules apply when a password is next chosen.
+
+Rolling back: the previous release ignores the new columns, but it signs in only with
+`password_hash`, which upgraded and new accounts no longer have. After a rollback those members
+need a reset by email or a setup code. The Flux DM vaults stay in the table untouched.

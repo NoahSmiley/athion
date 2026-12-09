@@ -90,6 +90,21 @@ export function checkPreloginAttempt(request: Request, app?: { name: string; cli
   );
 }
 
+/**
+ * Vault-status asks through an app's server (no password checked: whether a member's vault was
+ * reset). An app asks on every start, reconnect and every 10 minutes, so the counts are generous:
+ * 120 per member address and 120 per account every 15 minutes, under a ceiling of 600 a minute for
+ * the app as a whole, kept apart from the password checks' so a burst of reconnects can't hold up
+ * signing in.
+ */
+export function checkAppStatusAttempt(app: string, email: string, clientAddress: string | null): { ok: boolean; retryAfterMs: number } {
+  return combine(
+    checkRateLimit(`app-status:ip:${appAddressKey(app, clientAddress)}`, 120, PASSWORD_WINDOW_MS),
+    checkRateLimit(`app-status:account:${app}:${email}`, 120, PASSWORD_WINDOW_MS),
+    checkRateLimit(`app-status:app:${app}`, 600, 60_000),
+  );
+}
+
 /** First passwords chosen through an app's server: 10 per member address every 10 minutes, 120 a minute for the app. */
 export function checkAppFirstPasswordAttempt(app: string, clientAddress: string | null): { ok: boolean; retryAfterMs: number } {
   return combine(

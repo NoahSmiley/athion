@@ -107,7 +107,9 @@ the pages those links open now derive the password in the browser).
      `select password_hash is null, auth_key_hash is not null from users where role = 'founder'`
      gives `t, t`;
    - `curl -s -X POST https://athion.me/api/auth/flux/prelogin -H "Authorization: Bearer $IDE_APP_SECRET_FLUX" -H 'content-type: application/json' -d '{"login":"nobody@example.com"}'`
-     answers `{ salt, kdf }`, and the same without the header answers 401.
+     answers `{ salt, kdf }`, and the same without the header answers 401;
+   - `/api/auth/flux/vault-status` with the same header and `{"email":"<the founder's email>"}`
+     answers `{ "epoch": 0, "vault": false }` (Flux's computers ask it to learn of a reset by email).
 6. Then deploy Flux's server and app.
 
 What members see: website sessions already signed in keep working. Each account upgrades the

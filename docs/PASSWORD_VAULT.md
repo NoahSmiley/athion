@@ -137,6 +137,7 @@ otherwise), used only to count requests by.
 | `confirm` | `{ email, authKey }` | 200 `{ vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 |
 | `vault` | `{ email, authKey, dmVault, epoch }` | 200 `{ epoch }`; 401 `invalid`; 409 `{ reason: "epoch", epoch }` (the current one); 409 `{ reason: "exists", epoch }`; 409 `upgrade`; 400; 429. Only ever sets a vault where there is none |
 | `password` | `{ email, oldAuthKey, salt, kdf, authKey, dmVault }` | 200 `{ ok }`; 401 `invalid`; 400 `bad_request` / `vault_required` / `no_vault`; 409 `upgrade`; 409 `changed`; 429 |
+| `vault-status` | `{ email }` (no authKey: Flux asks for a signed-in session of that account, on every start, reconnect and every 10 minutes) | 200 `{ epoch, vault }` (`vault`: whether one is stored); 404 `{ reason: "unknown" }`; 400; 429. After a reset by email the epoch has moved on and `vault` is false, so every computer still holding the keys asks for the new password before anything is lost |
 | `first-password` | `{ email, passwordToken, salt, kdf, authKey }` (email: the account Flux's session is for; passwordToken: the SHA-256 hex the setup-code redemption registered) | 200 `{ member }`; 410 `invalid` (unknown, used or expired token, or one that isn't that email's account: then it is left unspent); 409 `has_password`; 400 for malformed credentials; 429 |
 
 Rate limits on everything that checks an authKey, 25 per account and 10 per address every 15
@@ -146,7 +147,9 @@ counts are Flux's own: hammering athion.me's sign-in for an email doesn't lock i
 Flux, nor the reverse. Flux as a whole also has a ceiling of 600 checks a minute (what a leaked
 secret could try across accounts). Pre-login: 30 per address every 10 minutes (through Flux, per
 `clientAddress`, and 300 a minute for Flux); `first-password`: 10 per `clientAddress` every 10
-minutes and 120 a minute for Flux. The limiter is in memory and resets when the server restarts.
+minutes and 120 a minute for Flux; `vault-status`, which checks no password: 120 per account and
+120 per `clientAddress` every 15 minutes, and 600 a minute for Flux, all counted apart from the
+password checks. The limiter is in memory and resets when the server restarts.
 
 ## 6. Where this implementation is more specific than the first draft
 
@@ -168,7 +171,8 @@ minutes and 120 a minute for Flux. The limiter is in memory and resets when the 
 7. `kdf` must be a JSON object on the wire, within the floor and ceiling, wherever it is sent.
 8. From the Flux side's review: Flux's routes count by `clientAddress` and in buckets apart from
    athion.me's; `first-password` names the account by `email` and works only for its token; a
-   wrong authKey is always 401 `{ reason: "invalid" }`.
+   wrong authKey is always 401 `{ reason: "invalid" }`. `vault-status` was added so Flux learns
+   of a reset by email without a password.
 
 ## 7. Where things live
 

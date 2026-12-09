@@ -50,7 +50,7 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
   });
 
   test("every route wants Flux's secret: 401 without it, a wrong one, or another scheme", async () => {
-    for (const route of ["prelogin", "login", "confirm", "vault", "password", "first-password"]) {
+    for (const route of ["prelogin", "login", "confirm", "vault", "password", "first-password", "vault-status"]) {
       for (const headers of [null, { authorization: `Bearer ${APP_SECRET.slice(1)}` }, { authorization: `Basic ${APP_SECRET}` }]) {
         const res = await flux(route, { login: "x@example.test" }, headers);
         assert.equal(res.status, 401, `${route} ${JSON.stringify(headers)}`);
@@ -249,6 +249,62 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
     assert.equal((await flux("confirm", { email: emailA, authKey: a.authKey })).status, 200, "from another member address");
     assert.equal((await flux("confirm", { email: emailB, authKey: b.authKey })).status, 200);
+  });
+
+  test("vault-status: the epoch and whether a vault is stored, without a password; it follows a reset by email", async () => {
+    const u = who();
+    const k = await insertKeyed(db, { ...u, password: PASSWORD });
+    const status = (email: string, extra: Record<string, unknown> = {}) => flux("vault-status", { email, ...extra });
+
+    assert.deepEqual([(await status(u.email)).status, (await status(u.email)).body], [200, { epoch: 0, vault: false }]);
+    await flux("vault", { email: u.email, authKey: k.authKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
+    assert.deepEqual((await status(` ${u.email.toUpperCase()} `)).body, { epoch: 0, vault: true }, "trimmed and case-insensitive");
+
+    const token = randomBytes(32).toString("base64url");
+    await db.query("insert into password_reset_tokens (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')", [
+      k.id,
+      createHash("sha256").update(token).digest("hex"),
+    ]);
+    const reset = await credentialsFor(NEW_PASSWORD);
+    assert.equal((await call("/api/auth/reset-password/confirm", { json: { token, ...strip(reset) } })).status, 200);
+    assert.deepEqual((await status(u.email)).body, { epoch: 1, vault: false }, "after a reset by email");
+
+    await flux("vault", { email: u.email, authKey: reset.authKey, dmVault: await sealVault(randomBytes(32), reset.unlockKey), epoch: 1 });
+    assert.deepEqual((await status(u.email)).body, { epoch: 1, vault: true }, "a new vault, at the new epoch");
+
+    const unknown = await status(`nobody-${run}@example.test`);
+    assert.deepEqual([unknown.status, unknown.body.reason], [404, "unknown"]);
+    for (const json of [{ email: u.username }, {}, { email: u.email, clientAddress: "x".repeat(65) }]) {
+      const bad = await flux("vault-status", json);
+      assert.deepEqual([bad.status, bad.body.reason], [400, "bad_request"], JSON.stringify(json));
+    }
+    const noSecret = await flux("vault-status", { email: u.email }, null);
+    assert.deepEqual([noSecret.status, noSecret.body.reason], [401, "app_secret"]);
+    const wrongSecret = await flux("vault-status", { email: u.email }, { authorization: `Bearer ${APP_SECRET}x` });
+    assert.deepEqual([wrongSecret.status, wrongSecret.body.reason], [401, "app_secret"]);
+  });
+
+  test("vault-status: 120 asks per account and per member address every 15 minutes, apart from password checks", async () => {
+    const u = who();
+    const k = await insertKeyed(db, { ...u, password: PASSWORD });
+    const other = await insertKeyed(db, { ...who(), password: PASSWORD });
+    const otherEmail = `fx-${n}-${run}@example.test`;
+    let last = 0;
+    for (let i = 0; i < 120; i++) last = (await flux("vault-status", { email: u.email })).status;
+    assert.equal(last, 200);
+    const busy = await flux("vault-status", { email: u.email });
+    assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
+    assert.ok(Number(busy.headers.get("retry-after")) > 0);
+    assert.equal((await flux("confirm", { email: u.email, authKey: k.authKey })).status, 200, "password checks count apart");
+    assert.equal((await flux("vault-status", { email: otherEmail })).status, 200, "another account");
+
+    const clientAddress = `203.0.113.${n}-${run}`;
+    for (let i = 0; i < 120; i++) last = (await flux("vault-status", { email: `nobody-${i}-${run}@example.test`, clientAddress })).status;
+    assert.equal(last, 404);
+    const addressBusy = await flux("vault-status", { email: otherEmail, clientAddress });
+    assert.deepEqual([addressBusy.status, addressBusy.body.reason], [429, "busy"], "one member address");
+    assert.equal((await flux("vault-status", { email: otherEmail })).status, 200, "from another address");
+    assert.ok(other.id);
   });
 
   // Last: it uses up this account's Flux limit for 15 minutes.

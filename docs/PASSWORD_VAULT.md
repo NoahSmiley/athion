@@ -124,22 +124,29 @@ time it is asked for.
 
 The secret is Athion's `IDE_APP_SECRET_FLUX` (Flux's `ATHION_APP_SECRET`), checked as the
 setup-code routes check it. A missing or wrong one: 401 `{ reason: "app_secret" }` with
-`WWW-Authenticate: Bearer`. Accounts are named by `email` except at `prelogin` and `login`.
+`WWW-Authenticate: Bearer`; that is the only 401 without `reason: "invalid"` (a wrong authKey,
+`{ error: "Invalid email or password", reason: "invalid" }`, on every route that checks one).
+Accounts are named by `email` except at `prelogin` and `login`. Every body may also carry
+`clientAddress`: the member's address as Flux saw it, a string of up to 64 characters (400
+otherwise), used only to count requests by.
 
 | route | body | answers |
 | --- | --- | --- |
 | `prelogin` | `{ login }` | 200 `{ salt, kdf }` as above; 429 |
 | `login` | `{ login, authKey }` | 200 `{ member: { id, email, displayName, username }, vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 `busy` |
 | `confirm` | `{ email, authKey }` | 200 `{ vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 |
-| `vault` | `{ email, authKey, dmVault, epoch }` | 200 `{ epoch }`; 401; 409 `{ reason: "epoch", epoch }` (the current one); 409 `{ reason: "exists", epoch }`; 409 `upgrade`; 400; 429. Only ever sets a vault where there is none |
-| `password` | `{ email, oldAuthKey, salt, kdf, authKey, dmVault }` | 200 `{ ok }`; 401; 400 `bad_request` / `vault_required` / `no_vault`; 409 `upgrade`; 409 `changed`; 429 |
-| `first-password` | `{ passwordToken, salt, kdf, authKey }` (passwordToken: the SHA-256 hex the setup-code redemption registered) | 200 `{ member }`; 410 `invalid`; 409 `has_password`; 400 for malformed credentials; 429 |
+| `vault` | `{ email, authKey, dmVault, epoch }` | 200 `{ epoch }`; 401 `invalid`; 409 `{ reason: "epoch", epoch }` (the current one); 409 `{ reason: "exists", epoch }`; 409 `upgrade`; 400; 429. Only ever sets a vault where there is none |
+| `password` | `{ email, oldAuthKey, salt, kdf, authKey, dmVault }` | 200 `{ ok }`; 401 `invalid`; 400 `bad_request` / `vault_required` / `no_vault`; 409 `upgrade`; 409 `changed`; 429 |
+| `first-password` | `{ email, passwordToken, salt, kdf, authKey }` (email: the account Flux's session is for; passwordToken: the SHA-256 hex the setup-code redemption registered) | 200 `{ member }`; 410 `invalid` (unknown, used or expired token, or one that isn't that email's account: then it is left unspent); 409 `has_password`; 400 for malformed credentials; 429 |
 
-Rate limits on everything that checks an authKey: per account, 25 every 15 minutes, shared by
-athion.me and Flux (so one can't get around the other); per address on athion.me, 10 every 15
-minutes; and for Flux, whose requests all come from its one server, 120 a minute for Flux as a
-whole in place of an address's. Pre-login through Flux: 300 a minute. The limiter is in memory
-and resets when the server restarts.
+Rate limits on everything that checks an authKey, 25 per account and 10 per address every 15
+minutes. On athion.me the address is the request's. Through Flux, whose requests all come from
+its one server, the address is `clientAddress` (requests without one share a bucket), and both
+counts are Flux's own: hammering athion.me's sign-in for an email doesn't lock its member out of
+Flux, nor the reverse. Flux as a whole also has a ceiling of 600 checks a minute (what a leaked
+secret could try across accounts). Pre-login: 30 per address every 10 minutes (through Flux, per
+`clientAddress`, and 300 a minute for Flux); `first-password`: 10 per `clientAddress` every 10
+minutes and 120 a minute for Flux. The limiter is in memory and resets when the server restarts.
 
 ## 6. Where this implementation is more specific than the first draft
 
@@ -159,6 +166,9 @@ and resets when the server restarts.
    while the auth key hash (and for a change, the vault) is still the one checked; otherwise 401
    or 409 `changed`.
 7. `kdf` must be a JSON object on the wire, within the floor and ceiling, wherever it is sent.
+8. From the Flux side's review: Flux's routes count by `clientAddress` and in buckets apart from
+   athion.me's; `first-password` names the account by `email` and works only for its token; a
+   wrong authKey is always 401 `{ reason: "invalid" }`.
 
 ## 7. Where things live
 

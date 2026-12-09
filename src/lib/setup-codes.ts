@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomInt } from "node:crypto";
-import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { memberEvents, passwordResetTokens, setupCodes, users } from "@/lib/db/schema";
@@ -289,16 +289,22 @@ export async function firstPasswordState(tokenHash: string): Promise<FirstPasswo
  * Chooses the first password of the token's member: once, and only while the account has none.
  * `credentials` are its salt, parameters and authKey (Athion never has the password). The token
  * is always one Flux registered, whether athion.me's page sends it or Flux's server its hash, so
- * the activity says "from Flux" either way.
+ * the activity says "from Flux" either way. `forEmail`: the token works only if it is that
+ * account's (Flux's server names the account its session is for); otherwise it is left unspent
+ * and the answer is "invalid".
  */
-export async function chooseFirstPassword(tokenHash: string, credentials: Credentials): Promise<FirstPassword> {
+export async function chooseFirstPassword(tokenHash: string, credentials: Credentials, forEmail?: string): Promise<FirstPassword> {
   const password = await credentialColumns(credentials);
   return db.transaction(async (tx): Promise<FirstPassword> => {
     const now = new Date();
+    const owner =
+      forEmail === undefined
+        ? undefined
+        : inArray(passwordResetTokens.userId, tx.select({ id: users.id }).from(users).where(eq(users.email, forEmail)));
     const [token] = await tx
       .update(passwordResetTokens)
       .set({ usedAt: now })
-      .where(usableToken(tokenHash, now))
+      .where(and(usableToken(tokenHash, now), owner))
       .returning({ userId: passwordResetTokens.userId });
     if (!token) return { ok: false, reason: "invalid" };
     // The token is spent either way: an account that has a password never takes one from it.

@@ -47,31 +47,55 @@ export function checkPasswordAttempt(request: Request, email: string): { ok: boo
 }
 
 /**
- * Password checks an app's own server may make a minute, for all its members together. Every one
- * of them comes from the app's one server, so its address can't be limited the way a browser's is;
- * the app limits its own users, and this bounds what any number of them (or a leaked app secret)
- * can try through it. 120, two a second, is far beyond what signing in and confirming key changes
- * take.
+ * Password checks an app's own server may make a minute, for all its members together: a ceiling
+ * on what a leaked app secret (which can claim any member address) can try across accounts. 600,
+ * ten a second, is far beyond what signing in and confirming key changes take.
  */
-export const APP_PASSWORD_CHECKS_PER_MINUTE = 120;
+export const APP_PASSWORD_CHECKS_PER_MINUTE = 600;
 
 /**
- * A password check through an app's server (Flux's /api/auth/flux routes): against the account's
- * limit, shared with athion.me's sign-in (25 every 15 minutes, so one can't be used to get around
- * the other), and the app's own (APP_PASSWORD_CHECKS_PER_MINUTE) in place of an address's.
+ * Every request from an app's server (Flux's /api/auth/flux routes) comes from that server's
+ * address, so the app names the member's address as it saw it (`clientAddress`); that is used
+ * only to count requests by. Without one, requests share one bucket.
  */
-export function checkAppPasswordAttempt(app: string, email: string): { ok: boolean; retryAfterMs: number } {
-  const own = checkRateLimit(`login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, 60_000);
-  const account = checkRateLimit(`login:account:${email}`, 25, PASSWORD_WINDOW_MS);
-  return { ok: own.ok && account.ok, retryAfterMs: Math.max(own.retryAfterMs, account.retryAfterMs) };
+const appAddressKey = (app: string, clientAddress: string | null) => `${app}:${clientAddress ?? "(none)"}`;
+
+const combine = (...limits: { ok: boolean; retryAfterMs: number }[]) => ({
+  ok: limits.every((l) => l.ok),
+  retryAfterMs: Math.max(...limits.map((l) => l.retryAfterMs)),
+});
+
+/**
+ * A password check through an app's server: as athion.me's (10 per member address and 25 per
+ * account every 15 minutes), but in buckets of the app's own, so hammering athion.me's sign-in for
+ * an email can't lock its member out of the app, nor the reverse; and under the app's ceiling.
+ */
+export function checkAppPasswordAttempt(app: string, email: string, clientAddress: string | null): { ok: boolean; retryAfterMs: number } {
+  return combine(
+    checkRateLimit(`app-login:ip:${appAddressKey(app, clientAddress)}`, 10, PASSWORD_WINDOW_MS),
+    checkRateLimit(`app-login:account:${app}:${email}`, 25, PASSWORD_WINDOW_MS),
+    checkRateLimit(`app-login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, 60_000),
+  );
 }
 
-/** Pre-logins (the salt before a password check): 30 per address every 10 minutes, 300 a minute for an app's server. */
-export function checkPreloginAttempt(request: Request, app?: string): { ok: boolean; retryAfterMs: number } {
-  const { ok, retryAfterMs } = app
-    ? checkRateLimit(`prelogin:app:${app}`, 300, 60_000)
-    : checkRateLimit(`prelogin:ip:${clientIp(request)}`, 30, 10 * 60 * 1000);
-  return { ok, retryAfterMs };
+/**
+ * Pre-logins (the salt before a password check): 30 per address every 10 minutes. Through an
+ * app's server, per member address as the app names it, and 300 a minute for the app as a whole.
+ */
+export function checkPreloginAttempt(request: Request, app?: { name: string; clientAddress: string | null }): { ok: boolean; retryAfterMs: number } {
+  if (!app) return combine(checkRateLimit(`prelogin:ip:${clientIp(request)}`, 30, 10 * 60 * 1000));
+  return combine(
+    checkRateLimit(`prelogin:ip:${appAddressKey(app.name, app.clientAddress)}`, 30, 10 * 60 * 1000),
+    checkRateLimit(`prelogin:app:${app.name}`, 300, 60_000),
+  );
+}
+
+/** First passwords chosen through an app's server: 10 per member address every 10 minutes, 120 a minute for the app. */
+export function checkAppFirstPasswordAttempt(app: string, clientAddress: string | null): { ok: boolean; retryAfterMs: number } {
+  return combine(
+    checkRateLimit(`first-password:ip:${appAddressKey(app, clientAddress)}`, 10, 10 * 60 * 1000),
+    checkRateLimit(`first-password:app:${app}`, 120, 60_000),
+  );
 }
 
 /** The Retry-After header for a refusal that lasts `retryAfterMs`. */

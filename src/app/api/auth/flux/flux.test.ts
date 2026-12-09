@@ -20,9 +20,14 @@ const PASSWORD = "correct horse battery staple";
 const NEW_PASSWORD = "granite heron lantern sixty";
 const bearer = { authorization: `Bearer ${APP_SECRET}` };
 const strip = ({ unlockKey: _, ...c }: Awaited<ReturnType<typeof credentialsFor>>) => c;
-/** A request as Flux's server sends it, with its secret, or with `headers` in place of it (null: none). */
-const flux = (route: string, json: unknown, headers: Record<string, string> | null = bearer) =>
-  call(`/api/auth/flux/${route}`, { json, headers: headers ?? undefined });
+let addresses = 0;
+/**
+ * A request as Flux's server sends it, with its secret, or with `headers` in place of it (null:
+ * none). Each names a member address of its own (`clientAddress`, which Athion counts requests by)
+ * unless the body gives one, so limits trip only where a test means them to.
+ */
+const flux = (route: string, json: Record<string, unknown>, headers: Record<string, string> | null = bearer) =>
+  call(`/api/auth/flux/${route}`, { json: { clientAddress: `member-${run}-${++addresses}`, ...json }, headers: headers ?? undefined });
 
 describe("Flux's password routes", { skip: skipUnlessServer }, () => {
   let db: pg.Pool;
@@ -65,6 +70,8 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.deepEqual(fake.body.kdf, { alg: "argon2id", m: 131072, t: 3, p: 1 });
     assert.deepEqual((await call("/api/auth/prelogin", { json: { login: `nobody-${run}@example.test` } })).body, fake.body, "the same as the website's");
     assert.equal((await flux("prelogin", {})).status, 400);
+    assert.equal((await flux("prelogin", { login: u.email, clientAddress: "x".repeat(65) })).status, 400, "clientAddress: up to 64 characters");
+    assert.equal((await flux("prelogin", { login: u.email, clientAddress: 7 })).status, 400);
   });
 
   test("login: the member and the vault; 401 for a wrong key or an unknown login; 409 upgrade for an account from before", async () => {
@@ -171,37 +178,81 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.equal((await row(k.id)).dm_vault_epoch, 1);
   });
 
-  test("first-password: with the token's hash, once, only for an account without a password", async () => {
+  test("first-password: with the token's hash, for the account it names, once, only while it has no password", async () => {
     const u = who();
     const { rows: [m] } = await db.query<{ id: string }>("insert into users (email, username, display_name) values ($1, $2, 'Quinn') returning id", [u.email, u.username]);
+    const someoneElse = await insertKeyed(db, { ...who(), password: PASSWORD });
     const raw = randomBytes(32).toString("hex");
     const passwordToken = createHash("sha256").update(raw).digest("hex");
     await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '1 day')", [m.id, passwordToken]);
     const c = await credentialsFor(PASSWORD);
+    const email = u.email;
 
-    assert.equal((await flux("first-password", { passwordToken: raw.slice(0, 63), ...strip(c) })).status, 410);
-    assert.deepEqual((await flux("first-password", { passwordToken: createHash("sha256").update("other").digest("hex"), ...strip(c) })).body.reason, "invalid");
-    assert.equal((await flux("first-password", { passwordToken, ...strip(c), salt: "nope" })).status, 400);
-    const chosen = await flux("first-password", { passwordToken, ...strip(c) });
+    assert.equal((await flux("first-password", { email, passwordToken: raw.slice(0, 63), ...strip(c) })).status, 410);
+    assert.deepEqual((await flux("first-password", { email, passwordToken: createHash("sha256").update("other").digest("hex"), ...strip(c) })).body.reason, "invalid");
+    assert.equal((await flux("first-password", { email, passwordToken, ...strip(c), salt: "nope" })).status, 400);
+    // The token is this account's only: without an email, or with another account's, it is refused and left unspent.
+    for (const other of [undefined, `fx-${n}-${run}@example.test`, `nobody-${run}@example.test`, u.username]) {
+      const refused = await flux("first-password", { email: other, passwordToken, ...strip(c) });
+      assert.deepEqual([refused.status, refused.body.reason], [410, "invalid"], String(other));
+    }
+    assert.ok(someoneElse.id);
+    const { rows: [unspent] } = await db.query("select used_at from password_reset_tokens where token_hash = $1", [passwordToken]);
+    assert.equal(unspent.used_at, null);
+    const chosen = await flux("first-password", { email: ` ${email.toUpperCase()} `, passwordToken, ...strip(c) });
     assert.deepEqual([chosen.status, chosen.body], [200, { member: { id: m.id, email: u.email, displayName: "Quinn", username: u.username } }]);
     const stored = await row(m.id);
     assert.equal(stored.kdf_salt, c.salt);
     assert.equal(stored.password_hash, null);
     assert.equal((await flux("login", { login: u.email, authKey: c.authKey })).status, 200);
-    const again = await flux("first-password", { passwordToken, ...strip(await credentialsFor(NEW_PASSWORD)) });
+    const again = await flux("first-password", { email, passwordToken, ...strip(await credentialsFor(NEW_PASSWORD)) });
     assert.deepEqual([again.status, again.body.reason], [410, "invalid"], "the token is spent");
 
     // A token for an account that has a password by now: 409.
     const raw2 = randomBytes(32).toString("hex");
     const token2 = createHash("sha256").update(raw2).digest("hex");
     await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '1 day')", [m.id, token2]);
-    const has = await flux("first-password", { passwordToken: token2, ...strip(await credentialsFor(NEW_PASSWORD)) });
+    const has = await flux("first-password", { email, passwordToken: token2, ...strip(await credentialsFor(NEW_PASSWORD)) });
     assert.deepEqual([has.status, has.body.reason], [409, "has_password"]);
     assert.equal((await flux("login", { login: u.email, authKey: c.authKey })).status, 200, "the password chosen first still works");
   });
 
-  // Last: it uses up this account's sign-in limit for 15 minutes.
-  test("past 25 checks for one account in 15 minutes, even the right key gets 429 busy, here and on athion.me", async () => {
+  test("a wrong key is 401 { reason: 'invalid' } on every route that checks one; only a bad secret is 401 otherwise", async () => {
+    const u = who();
+    const k = await insertKeyed(db, { ...u, password: PASSWORD });
+    const wrong = (await credentialsFor("not it at all")).authKey;
+    const next = await credentialsFor(NEW_PASSWORD);
+    for (const [route, json] of [
+      ["login", { login: u.email, authKey: wrong }],
+      ["confirm", { email: u.email, authKey: wrong }],
+      ["vault", { email: u.email, authKey: wrong, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 }],
+      ["password", { email: u.email, oldAuthKey: wrong, ...strip(next), dmVault: null }],
+    ] as const) {
+      const res = await flux(route, json);
+      assert.deepEqual([res.status, res.body], [401, { error: "Invalid email or password", reason: "invalid" }], route);
+      const noSecret = await flux(route, json, null);
+      assert.deepEqual([noSecret.status, noSecret.body.reason], [401, "app_secret"], route);
+    }
+  });
+
+  test("one member address gets 10 checks every 15 minutes; others, and athion.me, aren't held up by it", async () => {
+    const a = await insertKeyed(db, { ...who(), password: PASSWORD });
+    const b = await insertKeyed(db, { ...who(), password: PASSWORD });
+    const emailA = `fx-${n - 1}-${run}@example.test`;
+    const emailB = `fx-${n}-${run}@example.test`;
+    const clientAddress = `198.51.100.${n}-${run}`;
+    const wrong = (await credentialsFor("not it at all")).authKey;
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await flux("confirm", { email: i % 2 ? emailA : emailB, authKey: wrong, clientAddress })).status, 401, `check ${i + 1}`);
+    }
+    const busy = await flux("confirm", { email: emailA, authKey: a.authKey, clientAddress });
+    assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
+    assert.equal((await flux("confirm", { email: emailA, authKey: a.authKey })).status, 200, "from another member address");
+    assert.equal((await flux("confirm", { email: emailB, authKey: b.authKey })).status, 200);
+  });
+
+  // Last: it uses up this account's Flux limit for 15 minutes.
+  test("past 25 checks for one account in 15 minutes, Flux answers 429 busy even to the right key; athion.me's sign-in has its own count", async () => {
     const u = who();
     const k = await insertKeyed(db, { ...u, password: PASSWORD });
     const wrongKey = (await credentialsFor("not it at all")).authKey;
@@ -211,6 +262,13 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     const busy = await flux("login", { login: u.email, authKey: k.authKey });
     assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
     assert.ok(Number(busy.headers.get("retry-after")) > 0);
-    assert.equal((await call("/api/auth/login", { json: { login: u.email, authKey: k.authKey } })).status, 429, "shared with athion.me's sign-in");
+    assert.equal((await call("/api/auth/login", { json: { login: u.email, authKey: k.authKey } })).status, 200, "athion.me isn't locked by Flux's count");
+
+    // And the reverse: athion.me's sign-in used up for another account leaves Flux working for it.
+    const v = who();
+    const kv = await insertKeyed(db, { ...v, password: PASSWORD });
+    for (let i = 0; i < 25; i++) await call("/api/auth/login", { json: { login: v.email, authKey: wrongKey } });
+    assert.equal((await call("/api/auth/login", { json: { login: v.email, authKey: kv.authKey } })).status, 429);
+    assert.equal((await flux("confirm", { email: v.email, authKey: kv.authKey })).status, 200, "Flux isn't locked by athion.me's count");
   });
 });

@@ -190,11 +190,12 @@ export function parseInitiateBody(raw: string): InitiateBody {
  * SameSite=Lax, so other sites can't post with it; checking the origin as well keeps it
  * that way if the cookie settings ever change. The origin is compared with the Host the
  * browser sent (Caddy passes it through), not request.url: behind the proxy request.url
- * is always localhost:3000. Requests without an Origin header (not sent by a page) pass.
+ * is always localhost:3000. A request without an Origin header is not from this site: browsers
+ * send one with every POST a page makes, so only something other than athion.me's pages omits it.
  */
 export function fromThisSite(request: Request): boolean {
   const origin = request.headers.get("origin");
-  if (!origin) return true;
+  if (!origin) return false;
   try {
     return new URL(origin).host === request.headers.get("host");
   } catch {

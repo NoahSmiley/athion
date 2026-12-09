@@ -176,7 +176,7 @@ test("an initiate request counts against Flux's re-auth or sign-in budget when i
 
 test("browser requests count as this site's only when the Origin matches the Host", () => {
   const req = (headers: Record<string, string>) => ({ headers: new Headers(headers) }) as Request;
-  assert.equal(fromThisSite(req({ host: "athion.me" })), true, "no Origin: not from a page");
+  assert.equal(fromThisSite(req({ host: "athion.me" })), false, "no Origin: not from a page, so not from this site");
   assert.equal(fromThisSite(req({ origin: "https://athion.me", host: "athion.me" })), true);
   assert.equal(fromThisSite(req({ origin: "https://evil.example", host: "athion.me" })), false);
   assert.equal(fromThisSite(req({ origin: "null", host: "athion.me" })), false);

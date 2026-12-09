@@ -10,11 +10,12 @@
 // Skipped unless all three are set, and refused unless the database is on this machine.
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { isSalt, openVault, sealVault } from "../../../../lib/auth/kdf";
-import { APP_SECRET, DB_URL, asFlux, asWeb, call, cookieOf, credentialsFor, insertKeyed, insertLegacy, keysFor, run, skipUnlessServer } from "../test-support";
+import { APP_SECRET, BASE, DB_URL, asFlux, asWeb, call, cookieOf, credentialsFor, insertKeyed, insertLegacy, keysFor, run, skipUnlessServer } from "../test-support";
 
 const PASSWORD = "correct horse battery staple";
 const NEW_PASSWORD = "granite heron lantern sixty";
@@ -227,6 +228,55 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.equal((await call("/api/auth/login", { json: { login: k.email, authKey: next.webKey } })).status, 200, "athion.me takes the password directly now");
     const again = await call("/api/auth/web-key/confirm", { json: { token, authKey: next.webKey } });
     assert.deepEqual([again.status, again.body.reason], [400, "gone"], "one use");
+  });
+
+  test("when the email doesn't arrive, the owner's command prints a fresh copy of the waiting link: the same binding, 30 minutes, once; the emailed copy stops working", async () => {
+    const linkFor = (email: string) =>
+      new Promise<{ code: number; out: string; err: string }>((resolve) => {
+        execFile(
+          process.execPath,
+          ["--import", "tsx", "scripts/web-key-link.ts", email],
+          { env: { ...process.env, DATABASE_URL: DB_URL, NEXT_PUBLIC_SITE_URL: BASE, NODE_ENV: "test" } },
+          (error, out, err) => resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }),
+        );
+      });
+    const k = await keyed();
+    const next = await credentialsFor(NEW_PASSWORD);
+    await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(next) });
+
+    const early = await linkFor(k.email);
+    assert.equal(early.code, 1);
+    assert.match(early.err, /No sign-in is waiting/, "nothing to hand over before the member signs in on athion.me");
+
+    assert.equal((await call("/api/auth/login", { json: { login: k.email, authKey: next.webKey, fluxKey: next.fluxKey } })).status, 202);
+    // Stand-in for the emailed token (it isn't stored), to see that the printed copy replaces it.
+    const emailed = randomBytes(32).toString("base64url");
+    await db.query("update password_reset_tokens set token_hash = $1, expires_at = now() + interval '1 minute' where user_id = $2 and purpose = 'web-key'", [hex(emailed), k.id]);
+
+    const printed = await linkFor(k.email);
+    assert.equal(printed.code, 0, printed.err);
+    const url = printed.out.trim().split("\n").at(-1)!;
+    assert.ok(url.startsWith(`${BASE}/auth/finish-sign-in#t=`), url);
+    const token = decodeURIComponent(url.slice(url.indexOf("#t=") + 3));
+    assert.notEqual(token, emailed);
+
+    const links = await db.query("select key_hash, kdf_salt, expires_at from password_reset_tokens where user_id = $1 and purpose = 'web-key'", [k.id]);
+    assert.equal(links.rowCount, 1, "the same link, not a second one");
+    assert.deepEqual([links.rows[0].key_hash, links.rows[0].kdf_salt], [next.webKeyHash, next.salt], "still bound to the webKey and salt");
+    const minutes = (links.rows[0].expires_at.getTime() - Date.now()) / 60_000;
+    assert.ok(minutes > 29.5 && minutes <= 30, `30 minutes from now (${minutes})`);
+
+    assert.deepEqual((await call("/api/auth/web-key/check", { json: { token: emailed } })).body.reason, "gone", "the emailed copy stops working");
+    const mismatch = await call("/api/auth/web-key/confirm", { json: { token, authKey: (await credentialsFor("not the password")).webKey } });
+    assert.deepEqual([mismatch.status, mismatch.body.reason], [401, "mismatch"], "the printed link alone signs nobody in");
+    const done = await call("/api/auth/web-key/confirm", { json: { token, authKey: next.webKey } });
+    assert.deepEqual([done.status, done.body], [200, { ok: true }], done.text);
+    assert.equal((await call("/api/auth/web-key/confirm", { json: { token, authKey: next.webKey } })).body.reason, "gone", "once");
+
+    const finished = await linkFor(k.email);
+    assert.deepEqual([finished.code, /doesn't need this/.test(finished.err)], [1, true], "a finished account needs none");
+    const unknown = await linkFor(`nobody-${run}@example.test`);
+    assert.deepEqual([unknown.code, /No account has the email/.test(unknown.err)], [1, true]);
   });
 
   test("a finishing link Flux's server asked for with a webKey of its own does nothing for the member's password; an old or expired one does nothing at all", async () => {

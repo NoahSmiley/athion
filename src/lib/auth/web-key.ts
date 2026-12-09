@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { passwordResetTokens, users } from "@/lib/db/schema";
 import { findAccountById, stateOf, type Account } from "./accounts";
@@ -43,6 +43,39 @@ export async function issueWebKeyLink(account: Account, webKey: string): Promise
       expiresAt: new Date(Date.now() + WEB_KEY_LINK_TTL_MS),
     });
   });
+  return token;
+}
+
+/**
+ * The owner's fallback when the email doesn't arrive (scripts/web-key-link.ts, run with shell
+ * access on the server): a new token for the account's latest link that can still be used, valid
+ * 30 minutes from now, so the link can be handed over another way. Everything else about the link
+ * stays: it is bound to the same webKey and salt, and its page still asks for the password, so
+ * whoever runs this learns nothing that signs in. Null when no link is waiting (the member signs
+ * in on athion.me first, which makes one).
+ */
+export async function reissueWebKeyLink(account: Account): Promise<string | null> {
+  const now = new Date();
+  const [row] = await db
+    .select({ id: passwordResetTokens.id })
+    .from(passwordResetTokens)
+    .where(
+      and(
+        eq(passwordResetTokens.userId, account.id),
+        eq(passwordResetTokens.purpose, "web-key"),
+        eq(passwordResetTokens.kdfSalt, account.kdfSalt ?? ""),
+        isNull(passwordResetTokens.usedAt),
+        gt(passwordResetTokens.expiresAt, now),
+      ),
+    )
+    .orderBy(desc(passwordResetTokens.createdAt))
+    .limit(1);
+  if (!row) return null;
+  const token = randomBytes(32).toString("base64url");
+  await db
+    .update(passwordResetTokens)
+    .set({ tokenHash: tokenHashOf(token), expiresAt: new Date(now.getTime() + WEB_KEY_LINK_TTL_MS) })
+    .where(eq(passwordResetTokens.id, row.id));
   return token;
 }
 

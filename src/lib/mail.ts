@@ -36,9 +36,11 @@ export async function sendMail({ to, subject, text }: SendArgs): Promise<void> {
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://athion.me";
 
+/** The finishing link for a web-key token (in the fragment: browsers never send it to a server, so it reaches no log). */
+export const webKeyLinkUrl = (token: string) => `${SITE}/auth/finish-sign-in#t=${encodeURIComponent(token)}`;
+
 export function webKeyEmail(token: string) {
-  // In the fragment: browsers never send it to a server, so it reaches no log.
-  const url = `${SITE}/auth/finish-sign-in#t=${encodeURIComponent(token)}`;
+  const url = webKeyLinkUrl(token);
   return {
     subject: "Finish signing in to Athion",
     text:

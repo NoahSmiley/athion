@@ -284,4 +284,117 @@ describe("password routes on athion.me", { skip: skipUnlessServer }, () => {
       await db.query("delete from ide_auth_codes where code = any($1)", [codes]);
     }
   });
+
+  // athion.me sessions end on a password change or reset (lib/auth/session.ts): every way of telling.
+  const sessionState = async (cookie: string) => {
+    const me = await call("/api/auth/me", { cookie });
+    const page = await call("/settings", { cookie });
+    const api = await call("/api/me/profile", { method: "PATCH", json: {}, cookie });
+    return { me: me.body.user?.email ?? null, page: page.status, api: api.status };
+  };
+  const assertSignedIn = async (cookie: string, email: string, what: string) =>
+    assert.deepEqual(await sessionState(cookie), { me: email, page: 200, api: 400 }, `${what}: signed in`);
+  const assertEnded = async (cookie: string, what: string) => {
+    const state = await sessionState(cookie);
+    assert.deepEqual([state.me, state.page, state.api], [null, 307, 401], `${what}: the session has ended`);
+  };
+  const generation = async (id: string) => (await db.query("select session_generation from users where id = $1", [id])).rows[0].session_generation as number;
+  const mintedSession = async (id: string, gen?: number) => {
+    const { SignJWT } = await import("jose");
+    const claims: Record<string, unknown> = { sub: id };
+    if (gen !== undefined) claims.gen = gen;
+    const token = await new SignJWT(claims).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime("1h").sign(new TextEncoder().encode(jwtSecret));
+    return `auth_token=${token}`;
+  };
+
+  test("changing the password on athion.me ends every other athion.me session; the browser that changed it gets a new one", async () => {
+    const u = who();
+    const k = await insertKeyed(db, { ...u, password: PASSWORD });
+    const here = await signIn(u.email, PASSWORD);
+    const elsewhere = await signIn(u.email, PASSWORD);
+    await assertSignedIn(elsewhere, u.email, "before");
+    const next = await credentialsFor(NEW_PASSWORD);
+    const changed = await call("/api/me/password", { cookie: here, json: { oldAuthKey: k.webKey, ...asWeb(next) } });
+    assert.equal(changed.status, 200, changed.text);
+    assert.equal(await generation(k.id), 1);
+    await assertEnded(elsewhere, "another browser");
+    await assertEnded(here, "the old cookie of the browser that changed it");
+    const fresh = cookieOf(changed);
+    assert.ok(fresh, "the changing browser gets a new session");
+    await assertSignedIn(fresh!, u.email, "the changing browser");
+    await assertSignedIn(await signIn(u.email, NEW_PASSWORD), u.email, "a new sign-in");
+  });
+
+  test("a reset by email, a password changed in Flux, and a setup code claimed over a password each end every athion.me session", { skip: jwtSecret ? false : "set ATHION_TEST_JWT_SECRET to run" }, async () => {
+    // Reset by email.
+    const r = who();
+    const kr = await insertKeyed(db, { ...r, password: PASSWORD });
+    const before = await signIn(r.email, PASSWORD);
+    const token = randomBytes(32).toString("base64url");
+    await db.query("insert into password_reset_tokens (user_id, token_hash, expires_at) values ($1, $2, now() + interval '1 hour')", [kr.id, createHash("sha256").update(token).digest("hex")]);
+    assert.equal((await call("/api/auth/reset-password/confirm", { json: { token, ...asWeb(await credentialsFor(NEW_PASSWORD)) } })).status, 200);
+    await assertEnded(before, "after a reset by email");
+
+    // A password changed in Flux.
+    const f = who();
+    const kf = await insertKeyed(db, { ...f, password: PASSWORD });
+    const onWeb = await signIn(f.email, PASSWORD);
+    const next = await credentialsFor(NEW_PASSWORD);
+    const changed = await call("/api/auth/flux/password", {
+      json: { email: f.email, oldAuthKey: kf.fluxKey, salt: next.salt, kdf: next.kdf, authKey: next.fluxKey, session: createHash("sha256").update(randomBytes(8)).digest("base64url"), clientAddress: `pv-${run}-f` },
+      headers: bearer,
+      origin: null,
+    });
+    assert.equal(changed.status, 200, changed.text);
+    await assertEnded(onWeb, "after a password change in Flux");
+
+    // A setup code claimed at the door over the password (the vault drops with it).
+    const c = who();
+    const kc = await insertKeyed(db, { ...c, password: PASSWORD });
+    const claimed = await signIn(c.email, PASSWORD);
+    const digits = String(Math.floor(Math.random() * 1e12)).padStart(12, "0");
+    const { createHmac } = await import("node:crypto");
+    await db.query("insert into setup_codes (user_id, code_hash, expires_at) values ($1, $2, now() + interval '1 day')", [
+      kc.id,
+      createHmac("sha256", jwtSecret).update(`athion-setup-code:${digits}`).digest("hex"),
+    ]);
+    const door = await call("/api/auth/setup-code/claim", { json: { code: digits, ...asWeb(await credentialsFor(NEW_PASSWORD)) } });
+    assert.equal(door.status, 200, door.text);
+    await assertEnded(claimed, "after a setup code claimed over the password");
+    await assertSignedIn(cookieOf(door)!, c.email, "the browser at the door");
+    await db.query("delete from member_events where user_id = $1", [kc.id]);
+  });
+
+  test("a first password set through Flux, and the one-time upgrade, end the athion.me sessions made before", { skip: jwtSecret ? false : "set ATHION_TEST_JWT_SECRET to run" }, async () => {
+    // First password through Flux, for an account the owner added (a session minted for it, as any before).
+    const m = who();
+    const { rows: [added] } = await db.query<{ id: string }>("insert into users (email, username) values ($1, $2) returning id", [m.email, m.username]);
+    const old = await mintedSession(added.id, 0);
+    await assertSignedIn(old, m.email, "before the first password");
+    const credential = createHash("sha256").update(randomBytes(32).toString("hex")).digest("hex");
+    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '30 days')", [
+      added.id,
+      createHash("sha256").update(credential).digest("hex"),
+    ]);
+    const c = await credentialsFor(PASSWORD);
+    const chosen = await call("/api/auth/flux/first-password", {
+      json: { email: m.email, passwordToken: credential, salt: c.salt, kdf: c.kdf, authKey: c.fluxKey, clientAddress: `pv-${run}-m` },
+      headers: bearer,
+      origin: null,
+    });
+    assert.equal(chosen.status, 200, chosen.text);
+    await assertEnded(old, "after a first password set through Flux");
+
+    // The upgrade of an account from before, from another browser.
+    const l = who();
+    const legacy = await insertLegacy(db, { ...l, password: PASSWORD });
+    const fromBefore = await mintedSession(legacy.id);
+    await assertSignedIn(fromBefore, l.email, "a session token from before generations (no gen) counts as 0");
+    const next = await credentialsFor(NEW_PASSWORD);
+    const upgraded = await call("/api/auth/login", { json: { login: l.email, password: PASSWORD, ...asWeb(next) } });
+    assert.equal(upgraded.status, 200, upgraded.text);
+    await assertEnded(fromBefore, "after the upgrade");
+    await assertSignedIn(cookieOf(upgraded)!, l.email, "the upgrading browser");
+    assert.equal(await generation(legacy.id), 1);
+  });
 });

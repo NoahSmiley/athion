@@ -154,14 +154,22 @@ export async function credentialColumns(c: Credentials) {
 }
 
 /**
+ * The column that ends every athion.me session of the account: its session generation, which each
+ * session token carries, up by one (lib/auth/session.ts). Written with the new password.
+ */
+export const endSessionsColumns = () => ({ sessionGeneration: sql`${users.sessionGeneration} + 1` });
+
+/**
  * The columns that drop the DM vault: cleared, and the epoch, which counts drops, up by one. On
  * every password change, reset, upgrade, and setup code claimed over a password: every Flux
- * computer then moves its keys to a vault under the new password (docs/PASSWORD_VAULT.md).
+ * computer then moves its keys to a vault under the new password (docs/PASSWORD_VAULT.md). Every
+ * athion.me session of the account ends with it.
  */
 export const vaultDropColumns = () => ({
   dmVault: null,
   dmVaultEpoch: sql`${users.dmVaultEpoch} + 1`,
   dmVaultUpdatedAt: new Date(),
+  ...endSessionsColumns(),
 });
 
 /** Sets an account's password without the old one (a reset by email): new verifiers, the vault dropped. */

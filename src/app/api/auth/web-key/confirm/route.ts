@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAuthKey } from "@/lib/auth/kdf";
-import { signToken } from "@/lib/auth/jwt";
-import { setSessionCookie } from "@/lib/auth/session";
+import { startSession } from "@/lib/auth/session";
 import { completeWebKey, webKeyLink } from "@/lib/auth/web-key";
 import { fromThisSite } from "@/lib/ide-auth";
 import { checkPasswordAttempt, checkRateLimit, clientIp, recordPasswordFailure, retryAfter } from "@/lib/rate-limit";
@@ -34,6 +33,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That isn't the password you signed in with.", reason: "mismatch" }, { status: 401 });
   }
   if (!done.ok) return NextResponse.json({ error: GONE, reason: "gone" }, { status: 400 });
-  await setSessionCookie(await signToken(done.account.id));
+  await startSession(done.account.id);
   return NextResponse.json({ ok: true });
 }

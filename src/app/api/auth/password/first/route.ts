@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { readCredentials } from "@/lib/auth/accounts";
-import { signToken } from "@/lib/auth/jwt";
-import { setSessionCookie } from "@/lib/auth/session";
+import { startSession } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { chooseFirstPassword, isFirstPasswordToken, sha256Hex } from "@/lib/setup-codes";
@@ -35,6 +34,6 @@ export async function POST(request: Request) {
     const { status, body: reply } = FIRST_PASSWORD_REFUSALS[result.reason];
     return NextResponse.json(reply, { status });
   }
-  await setSessionCookie(await signToken(result.member.id));
+  await startSession(result.member.id);
   return NextResponse.json({ ok: true, account: { name: result.member.name, email: result.member.email } });
 }

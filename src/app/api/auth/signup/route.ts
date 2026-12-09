@@ -3,8 +3,7 @@ import { and, count, eq, isNull, gt, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users, inviteCodes } from "@/lib/db/schema";
 import { credentialColumns, readCredentials } from "@/lib/auth/accounts";
-import { signToken } from "@/lib/auth/jwt";
-import { setSessionCookie } from "@/lib/auth/session";
+import { startSession } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
 import { pickUniqueUsername } from "@/lib/username";
 
@@ -75,8 +74,7 @@ export async function POST(request: Request) {
     // Members are numbered in the order they joined; the door shows the number.
     const [seat] = await db.select({ n: count() }).from(users).where(lte(users.createdAt, user.createdAt));
 
-    const token = await signToken(user.id);
-    await setSessionCookie(token);
+    await startSession(user.id);
 
     return NextResponse.json({
       user: {

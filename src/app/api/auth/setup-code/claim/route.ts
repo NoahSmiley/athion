@@ -3,8 +3,7 @@ import { count, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { readCredentials } from "@/lib/auth/accounts";
-import { signToken } from "@/lib/auth/jwt";
-import { setSessionCookie } from "@/lib/auth/session";
+import { startSession } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { REFUSALS, redeemSetupCode } from "@/lib/setup-codes";
@@ -36,7 +35,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error, reason: result.reason }, { status });
   }
 
-  await setSessionCookie(await signToken(result.member.id));
+  await startSession(result.member.id);
   // Members are numbered in the order they joined, as the door greets anyone accepting an invitation.
   const joined = db.select({ createdAt: users.createdAt }).from(users).where(eq(users.id, result.member.id));
   const [seat] = await db.select({ n: count() }).from(users).where(lte(users.createdAt, sql`(${joined})`));

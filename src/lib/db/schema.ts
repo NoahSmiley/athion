@@ -25,6 +25,11 @@ export const users = pgTable("users", {
   /** How many times the vault was dropped: on every password change, reset and upgrade (not on a key change). */
   dmVaultEpoch: integer("dm_vault_epoch").notNull().default(0),
   dmVaultUpdatedAt: timestamp("dm_vault_updated_at", { withTimezone: true }),
+  /**
+   * In every athion.me session token; a token below it is no session (lib/auth/session.ts). Goes
+   * up with every password change, reset, first password set through Flux, and vault drop.
+   */
+  sessionGeneration: integer("session_generation").notNull().default(0),
   displayName: text("display_name"),
   role: text("role").notNull().default("member"),
   invitedBy: uuid("invited_by").references((): AnyPgColumn => users.id),

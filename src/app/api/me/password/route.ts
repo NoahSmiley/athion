@@ -4,6 +4,7 @@ import { memberEvents } from "@/lib/db/schema";
 import { changePassword, checkKey, findAccountById, needsWebKey, readCredentials, stateOf, upgradeLegacy } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { getCurrentUser } from "@/lib/auth/roles";
+import { startSession } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
 import { checkPasswordAttempt, recordPasswordFailure, retryAfter } from "@/lib/rate-limit";
 
@@ -70,5 +71,7 @@ export async function POST(request: Request) {
     epoch = changed.epoch;
   }
   await db.insert(memberEvents).values({ userId: account.id, actorId: account.id, kind: "password", detail: "web" });
+  // Every other athion.me session of the account ended with the change; this browser gets a new one.
+  await startSession(account.id);
   return NextResponse.json({ ok: true, epoch });
 }

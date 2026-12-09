@@ -1,0 +1,11 @@
+-- athion.me sessions end when the password changes or is reset (docs/PASSWORD_VAULT.md,
+-- "Sessions"). Each user has a session generation, which every athion.me session token carries;
+-- a token whose generation is below the user's is no session, on any page or API. It goes up, in
+-- the same write as the new password, on every password change (on athion.me or in Flux), reset
+-- by email, first password set through Flux, and anything else that drops the Flux DM vault.
+--
+-- Existing rows: 0. Session tokens from before carry no generation and count as 0, so every
+-- athion.me session already signed in keeps working until the next such change.
+--
+-- Apply after 0022 and before deploying the code that uses it.
+ALTER TABLE "users" ADD COLUMN "session_generation" integer DEFAULT 0 NOT NULL;

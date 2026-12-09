@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkKey, findAccount, needsWebKey, readCredentials, readLogin, stateOf, upgradeLegacy, type Account } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
-import { signToken } from "@/lib/auth/jwt";
-import { setSessionCookie } from "@/lib/auth/session";
+import { startSession } from "@/lib/auth/session";
 import { issueWebKeyLink } from "@/lib/auth/web-key";
 import { fromThisSite } from "@/lib/ide-auth";
 import { sendMail, webKeyEmail } from "@/lib/mail";
@@ -94,8 +93,7 @@ export async function POST(request: Request) {
     user = checked.account;
   }
 
-  const token = await signToken(user.id);
-  await setSessionCookie(token);
+  const token = await startSession(user.id);
   return NextResponse.json({
     token,
     user: { id: user.id, email: user.email, displayName: user.displayName, username: user.username },

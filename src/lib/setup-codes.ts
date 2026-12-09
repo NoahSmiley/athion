@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { memberEvents, passwordResetTokens, setupCodes, users } from "@/lib/db/schema";
 import { countRateLimit, rateLimitReached } from "@/lib/rate-limit";
-import { credentialColumns, vaultDropColumns, type Credentials } from "@/lib/auth/accounts";
+import { credentialColumns, endSessionsColumns, vaultDropColumns, type Credentials } from "@/lib/auth/accounts";
 
 // Setup codes: how the owner brings a friend in without asking them to make an account. He adds
 // the member (Admin > Accounts), which makes the account with no password and a code he hands
@@ -185,7 +185,7 @@ export async function redeemSetupCode(
       const before = await memberById(tx, userId);
       await tx
         .update(users)
-        .set({ ...password, ...(before?.hasPassword ? vaultDropColumns() : {}), updatedAt: now })
+        .set({ ...password, ...(before?.hasPassword ? vaultDropColumns() : endSessionsColumns()), updatedAt: now })
         .where(eq(users.id, userId));
     } else if (extra.passwordTokenHash) {
       const [none] = await tx
@@ -316,7 +316,7 @@ export async function chooseFirstPassword(commitment: string, credentials: Crede
     // The commitment is gone either way: an account that has a password never takes one from it.
     const [set] = await tx
       .update(users)
-      .set({ ...password, updatedAt: now })
+      .set({ ...password, ...endSessionsColumns(), updatedAt: now })
       .where(and(eq(users.id, token.userId), noPassword()))
       .returning({ id: users.id });
     if (!set) return { ok: false, reason: "has_password" };

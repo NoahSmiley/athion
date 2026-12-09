@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 import { contentSecurityPolicy, newNonce } from "@/lib/csp";
+import { sessionIsCurrent } from "@/lib/auth/session-generation";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 
@@ -50,10 +51,13 @@ export async function proxy(request: NextRequest) {
 
   if (token) {
     try {
-      await jwtVerify(token, secret);
-      isAuthenticated = true;
+      const { payload } = await jwtVerify(token, secret);
+      // A session made before the user's latest password change or reset is no session
+      // (lib/auth/session.ts); tokens from before generations count as generation 0.
+      const gen = typeof payload.gen === "number" ? payload.gen : 0;
+      isAuthenticated = typeof payload.sub === "string" && (await sessionIsCurrent(payload.sub, gen));
     } catch {
-      // Invalid or expired token
+      // Invalid or expired token, or the database couldn't say: not signed in.
     }
   }
 

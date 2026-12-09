@@ -73,7 +73,7 @@ export function PasswordForm({ email, username }: { email: string; username: str
           <input type="password" required minLength={MIN_PASSWORD_LENGTH} autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} style={input} />
         </label>
         {error && <p role="alert" style={{ color: "#c44", fontSize: 12, margin: 0 }}>{error}</p>}
-        {done && <p role="status" className="muted" style={{ fontSize: 12, margin: 0 }}>Password changed. Sign in on your Flux computers with the new one.</p>}
+        {done && <p role="status" className="muted" style={{ fontSize: 12, margin: 0 }}>Password changed, and athion.me signed out everywhere else. Sign in on your Flux computers with the new one.</p>}
         <div>
           <button type="submit" disabled={busy} style={{ padding: "6px 12px" }}>
             {busy ? "Changing…" : "Change password"}

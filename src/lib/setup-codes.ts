@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomInt } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { memberEvents, passwordResetTokens, setupCodes, users } from "@/lib/db/schema";
@@ -118,12 +118,15 @@ async function memberById(conn: Conn, id: string): Promise<Member | null> {
 /** An account with no password of either kind: neither a bcrypt hash from before nor verifiers. */
 const noPassword = () => and(isNull(users.passwordHash), isNull(users.fluxAuthKeyHash));
 
-/** Why the code with this hash can't be used: it was used, revoked or has expired, or there is none. */
-async function why(conn: Conn, hash: string): Promise<CodeRefusal> {
+/**
+ * Why the code with this hash can't be used: it was used, revoked or has expired, or there is none
+ * (`owner`: none of that account's, so another account's code is no code at all).
+ */
+async function why(conn: Conn, hash: string, owner?: SQL): Promise<CodeRefusal> {
   const [row] = await conn
     .select({ usedAt: setupCodes.usedAt, revokedAt: setupCodes.revokedAt })
     .from(setupCodes)
-    .where(eq(setupCodes.codeHash, hash))
+    .where(and(eq(setupCodes.codeHash, hash), owner))
     .limit(1);
   if (!row) return "invalid";
   if (row.usedAt) return "used";
@@ -133,6 +136,10 @@ async function why(conn: Conn, hash: string): Promise<CodeRefusal> {
 
 const open = (hash: string, now: Date) =>
   and(eq(setupCodes.codeHash, hash), isNull(setupCodes.usedAt), isNull(setupCodes.revokedAt), gt(setupCodes.expiresAt, now));
+
+/** The codes of the account with `email` (normalized), and no one else's. */
+const codesOf = (conn: Conn, email: string) =>
+  inArray(setupCodes.userId, conn.select({ id: users.id }).from(users).where(eq(users.email, email)));
 
 /** Whose a code is, without spending it (the door asks before it asks for a password). */
 export async function checkSetupCode(input: unknown): Promise<{ ok: true; member: Member } | { ok: false; reason: CodeRefusal }> {
@@ -158,11 +165,17 @@ export type Redeemed = { ok: true; member: Member; keptPasswordToken: boolean } 
  *   parameters and authKey; Athion never has the password). They replace any password the account
  *   had (a new code from the owner is how a forgotten password is replaced), and then, as a reset
  *   by email does, the DM vault goes and its epoch moves on: it was sealed with the old password.
+ *
+ * `forEmail` (normalized): only a code of that account's is spent. Flux's server names the account
+ * its session is for when a member already signed in to Flux redeems a code there, to choose the
+ * first password with it (members who joined in Flux before passwords hold no commitment). Another
+ * account's code is refused as a wrong one ("invalid", which counts as a failed try) and left as
+ * it was; nobody is signed in by it.
  */
 export async function redeemSetupCode(
   input: unknown,
   via: "flux" | "web",
-  extra: { passwordTokenHash?: string | null; credentials?: Credentials } = {},
+  extra: { passwordTokenHash?: string | null; credentials?: Credentials; forEmail?: string } = {},
 ): Promise<Redeemed> {
   if (codesHeldOff().held) return refused("busy");
   const digits = readSetupCode(input);
@@ -172,12 +185,13 @@ export async function redeemSetupCode(
 
   const result = await db.transaction(async (tx): Promise<Redeemed> => {
     const now = new Date();
+    const owner = extra.forEmail === undefined ? undefined : codesOf(tx, extra.forEmail);
     const [spent] = await tx
       .update(setupCodes)
       .set({ usedAt: now, usedVia: via })
-      .where(open(hash, now))
+      .where(and(open(hash, now), owner))
       .returning({ userId: setupCodes.userId });
-    if (!spent) return { ok: false, reason: await why(tx, hash) };
+    if (!spent) return { ok: false, reason: await why(tx, hash, owner) };
     const userId = spent.userId;
 
     let keptPasswordToken = false;

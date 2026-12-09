@@ -163,7 +163,7 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.deepEqual([stale.status, stale.body.reason, stale.body.epoch], [409, "changed", 0], "a computer still holding the first vault loses");
     const stored = await row(k.id);
     assert.deepEqual([stored.dm_vault, stored.dm_vault_epoch], [second, 0]);
-    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: true });
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: true, noPassword: false });
   });
 
   test("password: only the flux verifier from the new key, the web one cleared, the vault dropped, the epoch up by one", async () => {
@@ -362,16 +362,29 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     assert.deepEqual([has.status, has.body.reason], [409, "has_password"]);
   });
 
-  test("vault-status: the epoch and whether a vault is stored; an unknown email looks like an account that never had one", async () => {
+  test("vault-status: the epoch and whether a vault is stored; an unknown email looks like an account with a password that never had one", async () => {
     const k = await keyed();
-    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: false });
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 0, vault: false, noPassword: false });
     await flux("vault", { email: k.email, authKey: k.fluxKey, dmVault: await sealVault(randomBytes(32), k.unlockKey), epoch: 0 });
-    assert.deepEqual((await flux("vault-status", { email: ` ${k.email.toUpperCase()} ` })).body, { epoch: 0, vault: true });
+    assert.deepEqual((await flux("vault-status", { email: ` ${k.email.toUpperCase()} ` })).body, { epoch: 0, vault: true, noPassword: false });
     await flux("password", { email: k.email, oldAuthKey: k.fluxKey, ...asFlux(await credentialsFor(NEW_PASSWORD)) });
-    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 1, vault: false }, "after a password change");
+    assert.deepEqual((await flux("vault-status", { email: k.email })).body, { epoch: 1, vault: false, noPassword: false }, "after a password change");
     const unknown = await flux("vault-status", { email: `nobody-${run}@example.test` });
-    assert.deepEqual([unknown.status, unknown.body], [200, { epoch: 0, vault: false }]);
+    assert.deepEqual([unknown.status, unknown.body], [200, { epoch: 0, vault: false, noPassword: false }]);
     assert.equal((await flux("vault-status", { email: k.username })).status, 400);
+  });
+
+  test("vault-status says when the account has no password at all, and only then: not for one from before, nor once one is chosen", async () => {
+    const u = who();
+    const { rows: [m] } = await db.query<{ id: string }>("insert into users (email, username, display_name) values ($1, $2, 'Kernevski') returning id", [u.email, u.username]);
+    assert.deepEqual((await flux("vault-status", { email: u.email })).body, { epoch: 0, vault: false, noPassword: true });
+    const l = who();
+    await insertLegacy(db, { ...l, password: PASSWORD });
+    assert.equal((await flux("vault-status", { email: l.email })).body.noPassword, false, "a bcrypt password from before is a password");
+    const credential = hex(randomBytes(32).toString("hex"));
+    await db.query("insert into password_reset_tokens (user_id, token_hash, purpose, expires_at) values ($1, $2, 'first-password', now() + interval '30 days')", [m.id, hex(credential)]);
+    assert.equal((await flux("first-password", { email: u.email, passwordToken: credential, ...asFlux(await credentialsFor(PASSWORD)) })).status, 200);
+    assert.deepEqual((await flux("vault-status", { email: u.email })).body, { epoch: 0, vault: false, noPassword: false });
   });
 
   test("a keyholder's or an address's wrong keys don't hold off another keyholder's confirm; right keys count nothing", async () => {

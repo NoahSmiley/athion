@@ -17,7 +17,7 @@ import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { verifierFromKey } from "../../../../lib/auth/auth-key";
 import { kdfJson } from "../../../../lib/auth/kdf";
-import { APP_SECRET, BASE, DB_URL, asWeb, call, cookieOf, credentialsFor, insertKeyed, run, signIn, webKeyFor } from "../test-support";
+import { APP_SECRET, BASE, DB_URL, asFlux, asWeb, call, cookieOf, credentialsFor, insertKeyed, run, signIn, webKeyFor } from "../test-support";
 
 const JWT_SECRET = process.env.ATHION_TEST_JWT_SECRET ?? "";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -228,6 +228,53 @@ describe("setup codes", { skip }, () => {
     assert.equal(withPassword.status, 200);
     assert.equal(withPassword.body.passwordToken, false);
     assert.equal((await db.query("select 1 from password_reset_tokens where token_hash = $1", [sha256(other)])).rowCount, 0);
+  });
+
+  test("a member who joined in Flux before passwords gets a new code, which Flux redeems for their own account only, keeping the commitment", async () => {
+    // Joined in Flux 0.7: the code was spent with no commitment, and the account has no password.
+    const m = await add("Kernevski");
+    assert.equal((await redeem(m.code)).body.passwordToken, false);
+    assert.equal((await redeem(m.code)).body.reason, "used");
+
+    // The owner makes them a new code (Admin > Accounts, New code), as for any member.
+    const fresh = await call(`/api/admin/members/${m.id}/code`, { method: "POST", cookie: founder.cookie });
+    assert.equal(fresh.status, 201, fresh.text);
+    assert.equal(fresh.body.name, "Kernevski");
+    const digits = fresh.body.code.digits as string;
+    const spent = async () => (await db.query("select used_at from setup_codes where code_hash = $1", [hmac(digitsOf(digits))])).rows[0].used_at;
+    const redeemFor = (email: unknown, token: string) =>
+      call("/api/auth/setup-code/redeem", { json: { code: digits, passwordToken: sha256(token), email }, headers: { authorization: bearer } });
+
+    // Signed in to Flux as someone else, the code is a wrong one: refused, and left as it was.
+    const other = await add();
+    const token = newToken();
+    for (const someone of [other.email, `setup-member-${run}@example.test`, `nobody-${run}@example.test`]) {
+      const refused = await redeemFor(someone, token);
+      assert.deepEqual([refused.status, refused.body.reason], [404, "invalid"], someone);
+      assert.equal(refused.body.email, undefined, "whose it is isn't said");
+    }
+    for (const notEmail of [m.email.split("@")[0], "", 42]) assert.equal((await redeemFor(notEmail, token)).status, 400, String(notEmail));
+    assert.equal(await spent(), null, "a refused redemption leaves the code as it was");
+    assert.equal((await db.query("select 1 from password_reset_tokens where token_hash = $1", [sha256(token)])).rowCount, 0);
+
+    // Their own session's email (however it is written): spent, and the commitment kept.
+    const ok = await redeemFor(` ${m.email.toUpperCase()} `, token);
+    assert.equal(ok.status, 200, ok.text);
+    assert.deepEqual(ok.body, { email: m.email, displayName: "Kernevski", username: m.email.split("@")[0], passwordToken: true });
+    assert.notEqual(await spent(), null);
+    const { rows: [kept] } = await db.query("select user_id, purpose, expires_at from password_reset_tokens where token_hash = $1", [sha256(token)]);
+    assert.deepEqual([kept.user_id, kept.purpose], [m.id, "first-password"]);
+    const days = (kept.expires_at.getTime() - Date.now()) / 86_400_000;
+    assert.ok(days > 29.99 && days <= 30, `the commitment lives 30 days (${days})`);
+    assert.equal((await redeemFor(m.email, newToken())).body.reason, "used", "once");
+
+    // With the credential, Flux chooses their first password.
+    const c = await credentialsFor(PASSWORD);
+    const chosen = await call("/api/auth/flux/first-password", { json: { email: m.email, passwordToken: token, ...asFlux(c) }, headers: { authorization: bearer }, origin: null });
+    assert.equal(chosen.status, 200, chosen.text);
+    assert.deepEqual((await events(m.id)).map((e) => [e.kind, e.detail]), [
+      ["added", m.email], ["code", m.expiresAt], ["used", "flux"], ["code", fresh.body.code.expiresAt], ["used", "flux"], ["password", "flux"],
+    ]);
   });
 
   test("the first-password token chooses a password once, signs the browser in, and then never again", async () => {

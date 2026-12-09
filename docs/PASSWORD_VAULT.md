@@ -258,13 +258,21 @@ with `sealed: true`, else 400): base64url of the SHA-256 of that computer's id, 
 | `vault-replace` | `{ email, authKey, dmVault, current, session }` | `current` = the stored vault string being replaced. 200 `{ epoch }` (unchanged); 409 `{ reason: "changed", epoch }` when the stored vault isn't `current` (none stored included); 401; 409 `upgrade`; 400; 429 |
 | `password` | `{ email, oldAuthKey, salt, kdf, authKey, session, sealed? }` | the flux verifier from the new key, the web one CLEARED (section 3a), vault DROPPED, epoch + 1: 200 `{ epoch }` (the new one); 401 (old key wrong); 409 `upgrade`; 409 `changed`; 400 (a `webKeyHash` in the body included); 429. No `dmVault` (one sent is ignored) |
 | `first-password` | `{ email, passwordToken, salt, kdf, authKey }` | `passwordToken` is the CREDENTIAL; accepted when SHA-256(passwordToken) is that email's account's commitment; single use (the commitment is deleted). Sets only the flux verifier (section 3a). 200 `{ member }`; 410 `invalid` (no email, or another account's: then nothing is spent); 409 `has_password`; 400 (a `webKeyHash` in the body included); 429 |
-| `vault-status` | `{ email }` | 200 `{ epoch, vault }`; an email Athion doesn't know: 200 `{ epoch: 0, vault: false }`; 400; 429 |
+| `vault-status` | `{ email }` | 200 `{ epoch, vault, noPassword }` (`noPassword`: the account has no password of any kind, state "none"); an email Athion doesn't know: 200 `{ epoch: 0, vault: false, noPassword: false }`; 400; 429 |
 
 Setup codes: what the app sends at redemption (`/api/auth/setup-code/redeem`, `passwordToken`)
 and to the usability check (`/api/auth/setup-code/password`) is the COMMITMENT, hex SHA-256 of
 the credential (64 characters); the credential (hex SHA-256 of the token T the app keeps) is
 presented only to choose the password, to Flux's `first-password` or in athion.me's
 `/auth/password#t=` and `#first=` links. An unused commitment lives 30 days.
+
+A member who joined in Flux before the app kept a commitment (Flux 0.7) has none, and no password:
+Flux learns that from `vault-status` (`noPassword`) and asks for a new code from the owner (Admin >
+Accounts, New code). Flux's server redeems it for the signed-in account with `email` (the account
+its session is for): only that account's code is spent, another account's is refused as a wrong
+code (404 `invalid`, a failed try) and left as it was, and nobody is signed in by it. The
+commitment sent with it is kept as at any redemption, so the code is what proves the member may
+choose the password: a Flux session alone can't.
 
 ## 7. Rate limits
 

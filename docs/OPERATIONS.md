@@ -42,6 +42,7 @@ Tests run with Node's runner:
 npm run typecheck
 node --import tsx --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/rack/*.test.ts \
   "src/app/download/*/*/route.test.ts" src/app/api/auth/ide/initiate/*.test.ts
+node --test src/lib/review7-ratelimit.test.ts   # the review's own check, with Node alone
 ```
 
 The end-to-end suites (`src/app/api/auth/password-vault.test.ts`, `flux/flux.test.ts`,
@@ -83,42 +84,51 @@ passwords, API keys, tokens, or private keys belong in this repository.
 
 Athion stops receiving passwords (`docs/PASSWORD_VAULT.md`). Athion goes first: Flux's new
 sign-in calls `/api/auth/flux/*`, which only this release has. Flux releases from before keep
-working against it (their sign-in codes, setup codes and confirm links are unchanged on the wire;
-the pages those links open now derive the password in the browser).
+working against it for what they did before (their sign-in codes, setup codes and confirm links
+are unchanged on the wire; the pages those links open now derive the password in the browser).
 
 1. Back up the users table: `pg_dump "$DATABASE_URL" -t users -Fc -f users-before-0022.dump`.
+   It holds every member's bcrypt hash: keep it only until step 6, on the database host, readable
+   by root only.
 2. Apply the migration (the running release ignores the new columns, so it can go first):
    `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f drizzle/0022_password_vault.sql`.
-   It adds `kdf_salt`, `kdf_params`, `auth_key_hash`, `dm_vault`, `dm_vault_updated_at` (null on
-   every existing row) and `dm_vault_epoch` (0), with four check constraints. `password_hash` is
-   left as it is.
+   It adds `kdf_salt`, `kdf_params`, `web_auth_key_hash`, `flux_auth_key_hash`, `dm_vault`,
+   `dm_vault_updated_at` (null on every existing row) and `dm_vault_epoch` (0), with five check
+   constraints. `password_hash` is left as it is.
 3. Environment: `PRELOGIN_SECRET` (new, optional): the key for the made-up salts that pre-login
-   gives logins with no account. If set it must be 32 or more characters (`openssl rand -hex 32`);
-   if unset, Athion derives one from `JWT_SECRET` with HKDF-SHA256 (info
+   gives logins with no keyed account. If set it must be 32 or more characters
+   (`openssl rand -hex 32`); if unset, Athion derives one from `JWT_SECRET` with HKDF-SHA256 (info
    `athion-prelogin-secret-v1`), which is stable as long as `JWT_SECRET` is. Decide once: changing
    it (or `JWT_SECRET` while it is unset) changes every made-up salt, which lets someone who
    recorded them before tell real accounts from made-up ones. `IDE_APP_SECRET_FLUX` must be set
    (32+ characters), as for setup codes.
 4. `npm ci` (adds `hash-wasm` 4.12.0), `npm run build`, then restart `athion.service`.
 5. Verify, besides the usual checks:
-   - `curl -sI https://athion.me/login` shows a `content-security-policy` with a nonce and
-     `'wasm-unsafe-eval'`;
-   - signing in on athion.me with the founder account works, and upgrades it:
-     `select password_hash is null, auth_key_hash is not null from users where role = 'founder'`
-     gives `t, t`;
+   - `curl -sI https://athion.me/login` and `curl -sI https://athion.me/privacy` both show a
+     `content-security-policy` with a nonce and `'wasm-unsafe-eval'` (every page has it), and
+     `/rack` still draws its 3D rack;
+   - signing in on athion.me with the founder account asks for a new password once (the upgrade),
+     then signs in: `select password_hash is null, web_auth_key_hash is not null,
+     flux_auth_key_hash is not null, dm_vault_epoch from users where role = 'founder'` gives
+     `t, t, t, 1`;
    - `curl -s -X POST https://athion.me/api/auth/flux/prelogin -H "Authorization: Bearer $IDE_APP_SECRET_FLUX" -H 'content-type: application/json' -d '{"login":"nobody@example.com"}'`
      answers `{ salt, kdf }`, and the same without the header answers 401;
-   - `/api/auth/flux/vault-status` with the same header and `{"email":"<the founder's email>"}`
-     answers `{ "epoch": 0, "vault": false }` (Flux's computers ask it to learn of a reset by email).
-6. Then deploy Flux's server and app.
+   - `/api/auth/flux/vault-status` with the same header and `{"email":"nobody@example.com"}`
+     answers `{ "epoch": 0, "vault": false }`, and with the founder's email `{ "epoch": 1, "vault": false }`;
+   - a POST to `/api/auth/login` without an `Origin` header answers 403.
+6. Once all of that checks out, delete the backup: `shred -u users-before-0022.dump` (or `rm` it
+   where shred can't reach the disk). Restoring it would bring back the bcrypt hashes the upgrade
+   removes.
+7. Then deploy Flux's server and app.
 
 What members see: website sessions already signed in keep working. Each account upgrades the
-next time its member signs in on athion.me (or confirms an app's request there, or changes their
-password in Settings): the page sends the password one last time, Athion checks it against the
-bcrypt hash and keeps only the authKey's hash. Until then Flux's new sign-in answers "sign in
-once on athion.me". Accounts from before keep their old password even if it is shorter than the
-new rules; the rules apply when a password is next chosen.
+next time its member signs in on athion.me (or changes their password in Settings): one screen
+asks for the current password and a new one twice; the current one goes to Athion this last time
+to be checked against the bcrypt hash, and Athion keeps only verifiers of the new password's keys.
+Confirming an app's request on athion.me sends such a member to sign in first. Until a member
+upgrades, Flux's new sign-in answers "sign in once on athion.me".
 
 Rolling back: the previous release ignores the new columns, but it signs in only with
 `password_hash`, which upgraded and new accounts no longer have. After a rollback those members
-need a reset by email or a setup code. The Flux DM vaults stay in the table untouched.
+need a reset by email or a setup code (or the backup, while it exists, restored for them). The
+Flux DM vaults stay in the table untouched.

@@ -1,12 +1,13 @@
-# Athion password and the Flux DM vault (contract v1)
+# Athion password and the Flux DM vault (contract, round 7)
 
 Updated: 2026-12-08
 
 The Athion account password is the only way a computer gets the keys to a member's Flux direct
 messages. Signing in with the password on a new computer unlocks the DMs: no recovery key, no
 linking codes. Neither Athion's server nor Flux's ever receives the password, or anything that
-opens the keys. This file is the contract the Athion side (this repository) and the Flux side
-build against. Section 6 lists where this implementation is more specific than the first draft.
+opens the keys. This file is the contract the Athion side (this repository) builds; the Flux
+server and app build against the same one. Section 8 lists where this implementation is more
+specific than the contract text.
 
 ## Accepted risks
 
@@ -14,11 +15,11 @@ Said plainly in these docs and on every page where a password is chosen:
 
 - A weak or reused password can be guessed offline from a stolen database, or used by someone
   who already has it.
-- A forgot-password reset by email (or a new setup code at the door, which replaces a forgotten
-  password the same way) loses the DM history.
+- A forgot-password reset by email drops the locked copy of the DM keys: earlier messages carry
+  over only through a computer where Flux still has them, and are lost if none has.
 - A hacked athion.me could serve a fake sign-in page that copies the password.
 
-## 1. Derivation (every client: Flux, athion.me's pages, iOS)
+## 1. Keys (every client: the Flux app, athion.me's pages, FluxKit)
 
 - `password` -> `password.normalize("NFKC")` -> UTF-8 bytes. Never trimmed.
 - `salt`: 16 random bytes per account, base64url without padding on the wire (22 characters).
@@ -27,14 +28,21 @@ Said plainly in these docs and on every page where a password is chosen:
   - Every client refuses parameters below `m >= 65536, t >= 3, p >= 1` or above
     `m <= 1048576, t <= 10, p <= 4`, and Athion refuses to store them.
 - `master = Argon2id(password, salt, m, t, p, hashLen = 32)`
-- `authKey = HKDF-SHA256(ikm = master, salt = empty, info = "athion-auth-v1", L = 32)`, base64url
-  (43 characters). The only thing derived from the password that leaves the device.
-- `unlockKey = HKDF-SHA256(ikm = master, salt = empty, info = "athion-dm-unlock-v1", L = 32)`: an
-  AES-256-GCM key. Never leaves the device, never stored.
-- JavaScript: `hash-wasm@4.12.0` (exact pin) `argon2id`, WebCrypto HKDF
+- `webKey  = HKDF-SHA256(master, salt = empty, info = "athion-auth-web-v1", 32)`: only athion.me's
+  own pages send it, only to athion.me's own routes. It never goes to Flux.
+- `fluxKey = HKDF-SHA256(master, salt = empty, info = "athion-auth-flux-v1", 32)`: only the Flux
+  app sends it, only to Flux's server, which relays it to `/api/auth/flux/*`.
+- `unlockKey = HKDF-SHA256(master, salt = empty, info = "athion-dm-unlock-v1", 32)`: an
+  AES-256-GCM key. Never leaves the computer, never stored.
+- Key hashes, for setting a password for the other audience without handing over its key:
+  `webKeyHash = base64url(SHA-256(webKey's 32 bytes))`, `fluxKeyHash` likewise (43 characters).
+- `athion-auth-v1` (one key for both) is retired.
+- JavaScript: `hash-wasm@4.12.0` (exact pin) `argon2id`, WebCrypto HKDF and SHA-256
   (`src/lib/auth/kdf.ts`). Pages that derive need CSP `script-src 'wasm-unsafe-eval'`.
-- Test vectors: `src/lib/auth/kdf.vectors.json` (salt bytes 00..0f). The `m = 8192` vector is
-  below the floor and tests the raw function only. `src/lib/auth/kdf.test.ts` reproduces them.
+- Test vectors: `src/lib/auth/kdf.vectors.json` (the shared file Flux and FluxKit check too; salt
+  bytes 00..0f; fields password, salt, kdf, master, fluxKey, fluxKeyHash, webKey, webKeyHash,
+  unlockKey). The `m = 8192` vector is below the floor and tests the raw function only.
+  `src/lib/auth/kdf.test.ts` reproduces every field.
 
 ## 2. What Athion stores
 
@@ -44,16 +52,42 @@ Per user (migration `drizzle/0022_password_vault.sql`):
 | --- | --- |
 | `kdf_salt` | base64url, 16 bytes |
 | `kdf_params` | JSON exactly `{"alg":"argon2id","m":…,"t":…,"p":…}` |
-| `auth_key_hash` | `scrypt$32768$8$1$<salt b64url>$<hash b64url>`: Node's `crypto.scrypt` over the authKey's 32 decoded bytes, N = 2^15, r = 8, p = 1, 32-byte output, 16-byte random salt, compared in constant time (`src/lib/auth/auth-key.ts`) |
-| `dm_vault` | nullable, opaque to Athion (section 4) |
-| `dm_vault_epoch` | integer, not null, default 0 |
+| `web_auth_key_hash` | the web verifier: `scrypt$32768$8$1$<salt b64url>$<hash b64url>`, Node's `crypto.scrypt` over SHA-256 of the webKey (N = 2^15, r = 8, p = 1, 32-byte output, 16-byte random salt), compared in constant time (`src/lib/auth/auth-key.ts`) |
+| `flux_auth_key_hash` | the flux verifier: the same over SHA-256 of the fluxKey |
+| `dm_vault` | nullable, opaque to Athion (section 3) |
+| `dm_vault_epoch` | integer, not null, default 0: how many times the vault was dropped |
 | `dm_vault_updated_at` | timestamptz |
-| `password_hash` | bcrypt, only for accounts not yet upgraded; cleared by the upgrade |
+| `password_hash` | bcrypt, only for accounts not yet upgraded; the upgrade clears it |
 
-The database enforces: salt and parameters together; an auth key hash only with them; never both
-a bcrypt hash and an auth key hash; a vault only with an auth key hash.
+To check a presented key, Athion hashes it with SHA-256 and verifies against that audience's
+verifier; to set a verifier from a key hash, it decodes the 32-byte digest and scrypts it. A Flux
+route only ever checks the flux verifier; athion.me's sign-in, settings and app-confirm page only
+the web verifier. The database enforces: salt and parameters together; both verifiers or neither;
+verifiers only with a salt; never a bcrypt hash and verifiers together; a vault only with verifiers.
 
-## 3. Password rules v1
+## 3. The vault and its epoch
+
+- `V`: 32 random bytes, made by Flux the first time an account sets up DM keys (or after a drop).
+- `dm_vault = "v1." + b64u(iv, 12 bytes) + "." + b64u(AES-256-GCM(unlockKey, iv, V, aad = "athion-dm-vault-v1"))`
+  (16 and 64 characters after the dots). Athion checks only this form.
+- `dm_vault_epoch` counts the times the vault was DROPPED. It goes up by 1, and `dm_vault` is
+  cleared, on every password change (in Flux or on athion.me), every reset by email, the one-time
+  upgrade, and a setup code claimed over an existing password. Nothing else changes it. Each drop
+  makes every Flux computer move its keys under the new password, and makes Flux end sessions.
+- A key change (removing a computer, starting over) REPLACES the vault with a new V through
+  `vault-replace`, a compare-and-swap on the current vault string; the epoch stays.
+
+Why `vault-replace` leaves the epoch alone (a deliberate deviation from the reviewers' "any vault
+replacement bumps the epoch"): the epoch means "the vault was dropped, every computer must move
+its keys, and every session that didn't just prove the password ends". A key change is none of
+that. The computer making it seals the new backup key with the new V in the same step, so no other
+computer has anything to move; the compare-and-swap on the exact vault string already stops a
+computer holding a stale vault from overwriting the new one (it gets 409 `changed` and fetches
+again); and bumping would sign everyone out of Flux every time a computer is removed, which is
+the moment the owner most needs their other computers. Password changes, resets and the upgrade
+still drop and bump, because there the old V's sealing key is gone.
+
+## 4. Password rules v1
 
 Checked by every client where a password is set or changed; Athion can't (it never has the
 password), and a modified client could only hurt its own account. In order, on
@@ -72,114 +106,129 @@ password), and a modified client could only hurt its own account. In order, on
 5. `low` contains neither the account's username nor its email's local part (each NFKC,
    lowercased, trimmed, and only when 4 or more code points). `personal`.
 
-No third-party breach APIs. Pages load the list only where a password is chosen.
+On the one-time upgrade and on a change, the page also refuses a new password equal (after NFKC)
+to the current one. No third-party breach APIs. Pages load the list only where a password is chosen.
 
-## 4. The DM vault (Flux)
+## 5. Login normalisation (identical in Rust and TypeScript)
 
-- `V`: 32 random bytes, made by Flux the first time an account sets up DM keys (or after a reset).
-  Computers never store V or unlockKey; they hold V only while signing in or confirming a key
-  change.
-- `dm_vault = "v1." + b64u(iv, 12 bytes) + "." + b64u(AES-256-GCM(unlockKey, iv, V, aad = "athion-dm-vault-v1"))`
-  (16 and 64 characters after the dots). Athion checks only this form.
-- Each Flux key-backup version's `sealedKey` is the backup key sealed with a key from V (Flux
-  internal). A password change rewraps V only; the Flux backup is untouched.
-- A password replaced without the old one (a reset by email, a setup code claimed at the door for
-  an account that had a password): Athion clears `dm_vault` and adds 1 to `dm_vault_epoch`. The
-  next Flux sign-in finds no vault for an account that has a backup and starts a fresh key ring.
+trim = strip from both ends every character JavaScript's `String.prototype.trim` strips: Unicode
+White_Space except U+0085, plus U+FEFF. Then lowercase (JS `toLowerCase`, Rust `to_lowercase`).
+Nothing else (no NFKC on logins). A login with an `@` is an email, else a username. Athion keys
+its per-account limits and its made-up salts by the normalized login.
 
-## 5. HTTP API
+## 6. HTTP API
 
-A login (`login`) is an email or a username, case-insensitive, trimmed. Every refusal body is
-`{ error, reason? }`; `error` is for people.
+Every refusal body is `{ error, reason? }`; `error` is for people.
 
-### athion.me's own pages (same origin; `Origin` must match `Host` when sent)
+### athion.me's own pages
+
+A request with no `Origin` header, or another site's, is refused 403 (`fromThisSite`).
 
 | route | body | answers |
 | --- | --- | --- |
 | `POST /api/auth/prelogin` | `{ login }` | 200 `{ salt, kdf }`; 429 (30 per address per 10 min) |
-| `POST /api/auth/login` | `{ login, authKey }`, then once `{ login, authKey, password }` | 200 session (as before); 409 `{ upgrade: true }` for an account not yet upgraded; 401 "Invalid email or password"; 400 (malformed, or an upgrade whose password doesn't derive the authKey); 429 |
-| `POST /api/auth/signup` | `{ email, displayName, inviteCode, salt, kdf, authKey }` | as before |
-| `POST /api/auth/setup-code/claim` | `{ code, salt, kdf, authKey }` | as before; replaces any password, clearing the vault (section 4) |
+| `POST /api/auth/login` | `{ login, authKey: webKey }` | 200 session; 401 "Invalid email or password"; 409 `{ upgrade: true }` for an account not yet upgraded; 400; 429 |
+| (the upgrade) `POST /api/auth/login` | `{ login, password: <old>, salt, kdf, authKey: <new webKey>, fluxKeyHash: <new> }` | 200 session: bcrypt checked the old password, both verifiers from the new keys, vault dropped, epoch + 1, bcrypt gone; 401 wrong old password; 400 |
+| `POST /api/auth/signup` | `{ email, displayName, inviteCode, salt, kdf, authKey, fluxKeyHash }` | as before |
 | `POST /api/auth/setup-code/check` | `{ code }` | 200 adds `username`, and `replaces` (the account has a password) |
-| `POST /api/auth/password/first` | `{ token, salt, kdf, authKey }` | as before |
-| `POST /api/auth/password/first/check` | `{ token }` | 200 `account` adds `username` |
+| `POST /api/auth/setup-code/claim` | `{ code, salt, kdf, authKey, fluxKeyHash }` | as before; over an existing password it drops the vault (epoch + 1) |
+| `POST /api/auth/password/first/check` | `{ token: <credential> }` | 200 `account` adds `username` |
+| `POST /api/auth/password/first` | `{ token: <credential>, salt, kdf, authKey, fluxKeyHash }` | as before |
 | `POST /api/auth/reset-password/check` | `{ token }` | 200 `{ ok, email, username }`; 400 for a dead link |
-| `POST /api/auth/reset-password/confirm` | `{ token, salt, kdf, authKey }` | 200; clears the vault, epoch + 1 |
-| `GET /api/me/vault` | signed in | 200 `{ dmVault, epoch }` |
-| `POST /api/me/password` | `{ oldAuthKey, salt, kdf, authKey, dmVault }` (+ once `password`) | 200 `{ ok }`; 401 `invalid`; 400 `bad_request` / `vault_required` / `no_vault`; 409 `{ upgrade: true }`; 409 `changed`; 429 |
-| `POST /api/auth/ide/reauth` | `{ code, authKey, email? }` (+ once `password`) | as before; 409 `{ reason: "upgrade" }` for an account not yet upgraded |
+| `POST /api/auth/reset-password/confirm` | `{ token, salt, kdf, authKey, fluxKeyHash }` | 200; both verifiers, vault dropped, epoch + 1 |
+| `POST /api/me/password` | `{ oldAuthKey: <current webKey>, salt, kdf, authKey, fluxKeyHash }`; an account from before sends `password: <current>` in place of oldAuthKey after a 409 | 200 `{ ok, epoch }`: both verifiers, vault dropped, epoch + 1; 401 `invalid`; 400; 409 `{ upgrade: true }`; 409 `changed`; 429 |
+| `POST /api/auth/ide/reauth` | `{ code, authKey: webKey, email? }` | as before; 409 `{ reason: "upgrade" }` for an account not yet upgraded (the page sends the member to sign in, where the upgrade happens) |
 
-New passwords: the page checks the rules, makes a fresh random salt with the issued parameters,
-and sends `{ salt, kdf, authKey }`. Changing the password: the page derives the old keys from the
-current password (salt from pre-login), opens the vault (`GET /api/me/vault`) with the old
-unlockKey and seals V with the new one. `dmVault` is required when the account has a vault and
-refused when it has none.
+`GET /api/me/vault` is gone: a password change no longer rewraps the vault.
 
-Pre-login for a login that names no account, or an account with no password: a salt made with
-`HMAC-SHA256(PRELOGIN_SECRET, "athion-prelogin-v1:" + login)[0..16]` and the issued parameters,
-the same from one ask to the next. An account not yet upgraded gets a random salt, stored the first
-time it is asked for.
+Pre-login for a login that names no keyed account (unknown, from before, or without a password):
+a salt made with `HMAC-SHA256(PRELOGIN_SECRET, "athion-prelogin-v1:" + login)[0..16]` and the
+issued parameters, the same from one ask to the next; nothing is written.
 
-### Flux's server (`Authorization: Bearer <secret>`, under `/api/auth/flux/`)
+### Flux's server (`POST /api/auth/flux/<route>`, `Authorization: Bearer <secret>`)
 
-The secret is Athion's `IDE_APP_SECRET_FLUX` (Flux's `ATHION_APP_SECRET`), checked as the
-setup-code routes check it. A missing or wrong one: 401 `{ reason: "app_secret" }` with
-`WWW-Authenticate: Bearer`; that is the only 401 without `reason: "invalid"` (a wrong authKey,
-`{ error: "Invalid email or password", reason: "invalid" }`, on every route that checks one).
-Accounts are named by `email` except at `prelogin` and `login`. Every body may also carry
-`clientAddress`: the member's address as Flux saw it, a string of up to 64 characters (400
-otherwise), used only to count requests by.
+The secret is Athion's `IDE_APP_SECRET_FLUX` (Flux's `ATHION_APP_SECRET`). A missing or wrong
+one: 401 `{ reason: "app_secret" }` with `WWW-Authenticate: Bearer`; that is the only 401 without
+`reason: "invalid"` (a wrong key, `{ error: "Invalid email or password", reason: "invalid" }`).
+Every body may carry `clientAddress` (the member's address as Flux saw it, a string of up to 64
+characters, else 400; used only to count requests by). Every key-checking route except `login`
+takes `session` (required, 400 otherwise): the asking Flux session's id, base64url of the SHA-256
+of its session token, 43 characters. `authKey` is always the fluxKey.
 
 | route | body | answers |
 | --- | --- | --- |
-| `prelogin` | `{ login }` | 200 `{ salt, kdf }` as above; 429 |
+| `prelogin` | `{ login }` | 200 `{ salt, kdf }`; 429 |
 | `login` | `{ login, authKey }` | 200 `{ member: { id, email, displayName, username }, vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 `busy` |
-| `confirm` | `{ email, authKey }` | 200 `{ vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 |
-| `vault` | `{ email, authKey, dmVault, epoch }` | 200 `{ epoch }`; 401 `invalid`; 409 `{ reason: "epoch", epoch }` (the current one); 409 `{ reason: "exists", epoch }`; 409 `upgrade`; 400; 429. Only ever sets a vault where there is none |
-| `password` | `{ email, oldAuthKey, salt, kdf, authKey, dmVault }` | 200 `{ ok }`; 401 `invalid`; 400 `bad_request` / `vault_required` / `no_vault`; 409 `upgrade`; 409 `changed`; 429 |
-| `vault-status` | `{ email }` (no authKey: Flux asks for a signed-in session of that account, on every start, reconnect and every 10 minutes) | 200 `{ epoch, vault }` (`vault`: whether one is stored); 404 `{ reason: "unknown" }`; 400; 429. After a reset by email the epoch has moved on and `vault` is false, so every computer still holding the keys asks for the new password before anything is lost |
-| `first-password` | `{ email, passwordToken, salt, kdf, authKey }` (email: the account Flux's session is for; passwordToken: the SHA-256 hex the setup-code redemption registered) | 200 `{ member }`; 410 `invalid` (unknown, used or expired token, or one that isn't that email's account: then it is left unspent); 409 `has_password`; 400 for malformed credentials; 429 |
+| `confirm` | `{ email, authKey, session }` | 200 `{ vault: { dmVault, epoch } }`; 401; 409 `upgrade`; 400; 429 |
+| `vault` | `{ email, authKey, dmVault, epoch, session }` | creates one where there is none: 200 `{ epoch }`; 409 `{ reason: "epoch", epoch }` (the current epoch); 409 `{ reason: "exists", epoch }`; 401; 409 `upgrade`; 400; 429 |
+| `vault-replace` | `{ email, authKey, dmVault, current, session }` | `current` = the stored vault string being replaced. 200 `{ epoch }` (unchanged); 409 `{ reason: "changed", epoch }` when the stored vault isn't `current` (none stored included); 401; 409 `upgrade`; 400; 429 |
+| `password` | `{ email, oldAuthKey, salt, kdf, authKey, webKeyHash, session }` | both verifiers from the new keys, vault DROPPED, epoch + 1: 200 `{ epoch }` (the new one); 401 (old key wrong); 409 `upgrade`; 409 `changed`; 400; 429. No `dmVault` (one sent is ignored) |
+| `first-password` | `{ email, passwordToken, salt, kdf, authKey, webKeyHash }` | `passwordToken` is the CREDENTIAL; accepted when SHA-256(passwordToken) is that email's account's commitment; single use (the commitment is deleted). 200 `{ member }`; 410 `invalid` (no email, or another account's: then nothing is spent); 409 `has_password`; 400; 429 |
+| `vault-status` | `{ email }` | 200 `{ epoch, vault }`; an email Athion doesn't know: 200 `{ epoch: 0, vault: false }`; 400; 429 |
 
-Rate limits on everything that checks an authKey, 25 per account and 10 per address every 15
-minutes. On athion.me the address is the request's. Through Flux, whose requests all come from
-its one server, the address is `clientAddress` (requests without one share a bucket), and both
-counts are Flux's own: hammering athion.me's sign-in for an email doesn't lock its member out of
-Flux, nor the reverse. Flux as a whole also has a ceiling of 600 checks a minute (what a leaked
-secret could try across accounts). Pre-login: 30 per address every 10 minutes (through Flux, per
-`clientAddress`, and 300 a minute for Flux); `first-password`: 10 per `clientAddress` every 10
-minutes and 120 a minute for Flux; `vault-status`, which checks no password: 120 per account and
-120 per `clientAddress` every 15 minutes, and 600 a minute for Flux, all counted apart from the
-password checks. The limiter is in memory and resets when the server restarts.
+Setup codes: what the app sends at redemption (`/api/auth/setup-code/redeem`, `passwordToken`)
+and to the usability check (`/api/auth/setup-code/password`) is the COMMITMENT, hex SHA-256 of
+the credential (64 characters); the credential (hex SHA-256 of the token T the app keeps) is
+presented only to choose the password, to Flux's `first-password` or in athion.me's
+`/auth/password#t=` and `#first=` links. An unused commitment lives 30 days.
 
-## 6. Where this implementation is more specific than the first draft
+## 7. Rate limits
 
-1. A login that names no account answers 401 `invalid`, not 409. Under the draft, 401 would have
-   meant "an upgraded account exists", an oracle that grows as accounts upgrade; now only an
-   account not yet upgraded answers 409, and those only get fewer. Flux's handling of 401 and 409
-   doesn't change.
-2. On the upgrade step Athion derives the authKey from the password itself (with the salt its
-   pre-login stored) and refuses (400) an authKey that doesn't match, so a faulty client can't
-   leave an account with a key its password doesn't derive.
-3. A setup code claimed at the door for an account that has a password replaces it without the
-   old one, so it clears the vault and moves the epoch on, as a reset by email does.
-4. `confirm`, `vault` and `password` also answer 409 `upgrade` for an account not yet upgraded.
-5. Refusals carry a `reason` (`app_secret`, `bad_request`, `vault_required`, `no_vault`,
-   `changed`, `busy`); `vault`'s 409s carry the current `epoch`.
-6. Writes are conditional on what was checked: a vault is stored, or a password changed, only
-   while the auth key hash (and for a change, the vault) is still the one checked; otherwise 401
-   or 409 `changed`.
-7. `kdf` must be a JSON object on the wire, within the floor and ceiling, wherever it is sent.
-8. From the Flux side's review: Flux's routes count by `clientAddress` and in buckets apart from
-   athion.me's; `first-password` names the account by `email` and works only for its token; a
-   wrong authKey is always 401 `{ reason: "invalid" }`. `vault-status` was added so Flux learns
-   of a reset by email without a password.
+In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
 
-## 7. Where things live
+- Per address: every check counts, 10 every 15 minutes for key checks. An IPv6 address counts by
+  its /64 (an IPv4-mapped one as its IPv4 address), on athion.me (the request's address) and in
+  Flux's routes (`clientAddress`; without one, one shared bucket). Every per-address bucket on
+  athion.me (setup codes, resets, invitations, device codes) counts IPv6 by /64.
+- Per account: FAILURES only, counted after the address bucket let the request through, and only
+  for a wrong key or old password (a malformed body, a 409 or a 429 counts nothing). A request is
+  refused 429 while its failure bucket is full, before the key is checked.
+  - athion.me (sign-in, upgrade, settings, app confirm): one bucket per account, 25 per 15 minutes.
+  - Flux `login` (no session): one bucket per account, 25 per 15 minutes, apart from athion.me's.
+  - Flux `confirm`, `vault`, `vault-replace`, `password`: one bucket per (account, `session`), 10
+    per 15 minutes, so no other session or address can hold off the member's own computer.
+- Flux-wide ceilings count only requests their address bucket let through: key checks 600 a
+  minute, prelogin 6000 a minute, `first-password` 120 a minute, `vault-status` 600 a minute.
+- `vault-status`, which checks no key: 120 per `clientAddress` and 120 per account every 15 minutes.
+- Pre-login on athion.me: 30 per address every 10 minutes; through Flux, 30 per `clientAddress`.
 
-- `src/lib/auth/kdf.ts`: derivation, parameter checks, vault seal/open (browser-safe).
+## 8. Where this implementation is more specific than the contract text
+
+1. A login that names no account answers 401 `invalid`, like a wrong key; only an account not yet
+   upgraded answers 409, and those only get fewer.
+2. A wrong old password on the upgrade answers 401 "That isn't your current password."; malformed
+   new credentials 400.
+3. `confirm`, `vault`, `vault-replace` and `password` answer 409 `upgrade` for an account not yet
+   upgraded; `password` answers 409 `changed` if the password changed while it was checked.
+4. `vault`'s and `vault-replace`'s 409s carry the current `epoch`; refusals carry a `reason`
+   (`app_secret`, `bad_request`, `busy`, `invalid`, `upgrade`, `epoch`, `exists`, `changed`,
+   `has_password`).
+5. `kdf` must be a JSON object on the wire, within the floor and ceiling, wherever it is sent.
+6. A setup code claimed at the door over an existing password drops the vault, as a reset does.
+7. Flux-wide ceilings for `first-password` (120 a minute) and `vault-status` (600 a minute, apart
+   from the key checks' so a burst of reconnects can't hold up signing in).
+
+## 9. What still says whether an account exists
+
+Pre-login, sign-in and Flux's routes answer the same for an unknown login as for a wrong key. What
+remains:
+
+- An account's email and username get the same salt from pre-login, where two unknown logins get
+  two different ones: someone who guesses both can tell they belong to one account.
+- An account not yet upgraded answers sign-in with 409 `{ upgrade: true }`, which an unknown login
+  never gets. These disappear as accounts upgrade.
+- An account's salt changes when its password does; a made-up one never changes.
+- Signup says an email is taken (to whoever holds an invitation), and `vault-status` and the
+  setup-code routes answer Flux's server, which holds the app secret.
+
+## 10. Where things live
+
+- `src/lib/auth/kdf.ts`: derivation, parameter checks, key hashes, vault seal/open (browser-safe).
 - `src/lib/auth/password-rules.ts`: rules v1. `public/passwords/`: the list and its license.
-- `src/lib/auth/auth-key.ts`: scrypt of the authKey; made-up salts.
-- `src/lib/auth/accounts.ts`: pre-login, key checks, the upgrade, password changes, the vault.
+- `src/lib/auth/auth-key.ts`: verifiers; made-up salts; login normalisation.
+- `src/lib/auth/accounts.ts`: pre-login, key checks per audience, the upgrade, password changes,
+  the vault (create, replace, drop).
+- `src/lib/rate-limit.ts`: every limit above (no imports: the review's test loads it as is).
 - `src/components/password/`: what pages do in the browser, and the risk wording.
-- `src/lib/csp.ts`: the password pages' Content-Security-Policy, set by `src/proxy.ts`.
-- `scripts/seed-founder.ts`: derives the founder's authKey the way a page does.
+- `src/lib/csp.ts`: the Content-Security-Policy every page gets, set by `src/proxy.ts`.
+- `scripts/seed-founder.ts`: derives the founder's keys the way a page does.

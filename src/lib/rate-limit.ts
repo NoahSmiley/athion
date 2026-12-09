@@ -46,6 +46,37 @@ export function checkPasswordAttempt(request: Request, email: string): { ok: boo
   return { ok: ip.ok && account.ok, retryAfterMs: Math.max(ip.retryAfterMs, account.retryAfterMs) };
 }
 
+/**
+ * Password checks an app's own server may make a minute, for all its members together. Every one
+ * of them comes from the app's one server, so its address can't be limited the way a browser's is;
+ * the app limits its own users, and this bounds what any number of them (or a leaked app secret)
+ * can try through it. 120, two a second, is far beyond what signing in and confirming key changes
+ * take.
+ */
+export const APP_PASSWORD_CHECKS_PER_MINUTE = 120;
+
+/**
+ * A password check through an app's server (Flux's /api/auth/flux routes): against the account's
+ * limit, shared with athion.me's sign-in (25 every 15 minutes, so one can't be used to get around
+ * the other), and the app's own (APP_PASSWORD_CHECKS_PER_MINUTE) in place of an address's.
+ */
+export function checkAppPasswordAttempt(app: string, email: string): { ok: boolean; retryAfterMs: number } {
+  const own = checkRateLimit(`login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, 60_000);
+  const account = checkRateLimit(`login:account:${email}`, 25, PASSWORD_WINDOW_MS);
+  return { ok: own.ok && account.ok, retryAfterMs: Math.max(own.retryAfterMs, account.retryAfterMs) };
+}
+
+/** Pre-logins (the salt before a password check): 30 per address every 10 minutes, 300 a minute for an app's server. */
+export function checkPreloginAttempt(request: Request, app?: string): { ok: boolean; retryAfterMs: number } {
+  const { ok, retryAfterMs } = app
+    ? checkRateLimit(`prelogin:app:${app}`, 300, 60_000)
+    : checkRateLimit(`prelogin:ip:${clientIp(request)}`, 30, 10 * 60 * 1000);
+  return { ok, retryAfterMs };
+}
+
+/** The Retry-After header for a refusal that lasts `retryAfterMs`. */
+export const retryAfter = (retryAfterMs: number) => ({ "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
+
 // The client IP for a request. athion.me is served by Caddy directly (no CDN in
 // front since 2026-09-23); Caddy overwrites X-Forwarded-For with the address it
 // actually received the connection from, so its first entry can be trusted.

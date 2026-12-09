@@ -2,21 +2,28 @@ import { NextResponse } from "next/server";
 import { and, count, eq, isNull, gt, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users, inviteCodes } from "@/lib/db/schema";
-import { hashPassword } from "@/lib/auth/password";
+import { credentialColumns, readCredentials } from "@/lib/auth/accounts";
 import { signToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
+import { fromThisSite } from "@/lib/ide-auth";
 import { pickUniqueUsername } from "@/lib/username";
 
+/**
+ * POST { email, displayName, inviteCode, salt, kdf, authKey }: accepts an invitation. The page
+ * checked the password rules, chose a fresh salt and derived the authKey from the password with
+ * it; Athion never receives the password (docs/PASSWORD_VAULT.md).
+ */
 export async function POST(request: Request) {
+  if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
-    const { email, password, displayName, inviteCode } = await request.json();
+    const body = await request.json();
+    const { email, displayName, inviteCode } = body ?? {};
 
-    if (!email || !password || !inviteCode) {
+    if (typeof email !== "string" || !email.trim() || typeof inviteCode !== "string" || !inviteCode) {
       return NextResponse.json({ error: "Email, password, and invite code are required" }, { status: 400 });
     }
-    if (typeof password !== "string" || password.length < 8) {
-      return NextResponse.json({ error: "Password must be at least 8 characters" }, { status: 400 });
-    }
+    const creds = readCredentials(body);
+    if (!creds.ok) return NextResponse.json({ error: "Reload the page and try again.", detail: creds.error }, { status: 400 });
 
     const codes = await db
       .select()
@@ -33,7 +40,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid, expired, or already-used invite code" }, { status: 403 });
     }
 
-    const normalizedEmail = String(email).toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
     const existing = await db
       .select({ id: users.id })
       .from(users)
@@ -43,7 +50,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
     }
 
-    const passwordHash = await hashPassword(password);
+    const password = await credentialColumns(creds.credentials);
     const usernameBase = displayName ? String(displayName) : normalizedEmail.split("@")[0];
     const username = await pickUniqueUsername(usernameBase);
 
@@ -51,7 +58,7 @@ export async function POST(request: Request) {
       .insert(users)
       .values({
         email: normalizedEmail,
-        passwordHash,
+        ...password,
         displayName: displayName || null,
         username,
         invitedBy: code.issuedBy,

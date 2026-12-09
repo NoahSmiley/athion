@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
 import { memberEvents, passwordResetTokens, setupCodes, users } from "@/lib/db/schema";
 import { countRateLimit, rateLimitReached } from "@/lib/rate-limit";
+import { credentialColumns, vaultResetColumns, type Credentials } from "@/lib/auth/accounts";
 
 // Setup codes: how the owner brings a friend in without asking them to make an account. He adds
 // the member (Admin > Accounts), which makes the account with no password and a code he hands
@@ -95,12 +96,22 @@ export const nameOf = (u: { displayName: string | null; username: string | null;
 
 async function memberById(conn: Conn, id: string): Promise<Member | null> {
   const [u] = await conn
-    .select({ id: users.id, email: users.email, username: users.username, displayName: users.displayName, passwordHash: users.passwordHash })
+    .select({
+      id: users.id,
+      email: users.email,
+      username: users.username,
+      displayName: users.displayName,
+      passwordHash: users.passwordHash,
+      authKeyHash: users.authKeyHash,
+    })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
-  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!u.passwordHash } : null;
+  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!(u.passwordHash || u.authKeyHash) } : null;
 }
+
+/** An account with no password of either kind: neither a bcrypt hash from before nor an auth key. */
+const noPassword = () => and(isNull(users.passwordHash), isNull(users.authKeyHash));
 
 /** Why the code with this hash can't be used: it was used, revoked or has expired, or there is none. */
 async function why(conn: Conn, hash: string): Promise<CodeRefusal> {
@@ -137,18 +148,21 @@ export type Redeemed = { ok: true; member: Member; keptPasswordToken: boolean } 
  * - "flux": Flux's server redeemed it (with its app secret). `passwordTokenHash` is the hash of a
  *   token the app keeps, which chooses the member's first password later; it is kept only if the
  *   account has no password yet.
- * - "web": athion.me's door. `passwordHash` is the password the member just chose; it replaces
- *   any they had (a new code from the owner is how a forgotten password is replaced).
+ * - "web": athion.me's door. `credentials` are the password the member just chose (its salt,
+ *   parameters and authKey; Athion never has the password). They replace any password the account
+ *   had (a new code from the owner is how a forgotten password is replaced), and then, as a reset
+ *   by email does, the DM vault goes and its epoch moves on: it was sealed with the old password.
  */
 export async function redeemSetupCode(
   input: unknown,
   via: "flux" | "web",
-  extra: { passwordTokenHash?: string | null; passwordHash?: string } = {},
+  extra: { passwordTokenHash?: string | null; credentials?: Credentials } = {},
 ): Promise<Redeemed> {
   if (codesHeldOff().held) return refused("busy");
   const digits = readSetupCode(input);
   if (!digits) return refused("invalid");
   const hash = setupCodeHash(digits);
+  const password = extra.credentials ? await credentialColumns(extra.credentials) : null;
 
   const result = await db.transaction(async (tx): Promise<Redeemed> => {
     const now = new Date();
@@ -161,13 +175,17 @@ export async function redeemSetupCode(
     const userId = spent.userId;
 
     let keptPasswordToken = false;
-    if (extra.passwordHash) {
-      await tx.update(users).set({ passwordHash: extra.passwordHash, updatedAt: now }).where(eq(users.id, userId));
+    if (password) {
+      const before = await memberById(tx, userId);
+      await tx
+        .update(users)
+        .set({ ...password, ...(before?.hasPassword ? vaultResetColumns() : {}), updatedAt: now })
+        .where(eq(users.id, userId));
     } else if (extra.passwordTokenHash) {
       const [none] = await tx
         .select({ id: users.id })
         .from(users)
-        .where(and(eq(users.id, userId), isNull(users.passwordHash)))
+        .where(and(eq(users.id, userId), noPassword()))
         .limit(1);
       if (none) {
         const kept = await tx
@@ -185,7 +203,7 @@ export async function redeemSetupCode(
     }
 
     await tx.insert(memberEvents).values({ userId, actorId: userId, kind: "used", detail: via });
-    if (extra.passwordHash) await tx.insert(memberEvents).values({ userId, actorId: userId, kind: "password", detail: via });
+    if (password) await tx.insert(memberEvents).values({ userId, actorId: userId, kind: "password", detail: via });
     const member = await memberById(tx, userId);
     return member ? { ok: true, member, keptPasswordToken } : { ok: false, reason: "invalid" };
   });
@@ -267,8 +285,14 @@ export async function firstPasswordState(tokenHash: string): Promise<FirstPasswo
   return member.hasPassword ? { ok: false, reason: "has_password" } : { ok: true, member };
 }
 
-/** Chooses the first password of the token's member: once, and only while the account has none. */
-export async function chooseFirstPassword(tokenHash: string, passwordHash: string): Promise<FirstPassword> {
+/**
+ * Chooses the first password of the token's member: once, and only while the account has none.
+ * `credentials` are its salt, parameters and authKey (Athion never has the password). The token
+ * is always one Flux registered, whether athion.me's page sends it or Flux's server its hash, so
+ * the activity says "from Flux" either way.
+ */
+export async function chooseFirstPassword(tokenHash: string, credentials: Credentials): Promise<FirstPassword> {
+  const password = await credentialColumns(credentials);
   return db.transaction(async (tx): Promise<FirstPassword> => {
     const now = new Date();
     const [token] = await tx
@@ -280,8 +304,8 @@ export async function chooseFirstPassword(tokenHash: string, passwordHash: strin
     // The token is spent either way: an account that has a password never takes one from it.
     const [set] = await tx
       .update(users)
-      .set({ passwordHash, updatedAt: now })
-      .where(and(eq(users.id, token.userId), isNull(users.passwordHash)))
+      .set({ ...password, updatedAt: now })
+      .where(and(eq(users.id, token.userId), noPassword()))
       .returning({ id: users.id });
     if (!set) return { ok: false, reason: "has_password" };
     await tx.insert(memberEvents).values({ userId: token.userId, actorId: token.userId, kind: "password", detail: "flux" });

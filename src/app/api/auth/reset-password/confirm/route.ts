@@ -1,50 +1,43 @@
 import { NextResponse } from "next/server";
-import { eq, and, isNull, gt } from "drizzle-orm";
-import crypto from "node:crypto";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { users, passwordResetTokens } from "@/lib/db/schema";
-import { hashPassword } from "@/lib/auth/password";
+import { passwordResetTokens, users } from "@/lib/db/schema";
+import { credentialColumns, readCredentials, vaultResetColumns } from "@/lib/auth/accounts";
+import { fromThisSite } from "@/lib/ide-auth";
+import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { resetTokenHash, usableResetToken } from "../token";
 
+/**
+ * POST { token, salt, kdf, authKey }: sets a new password with the emailed reset link's token.
+ * The page checked the password rules and derived the authKey with a fresh salt; Athion never
+ * receives the password. The old password was the only key to the Flux DM vault, so the vault is
+ * cleared and its epoch moves on (the page says so before the member chooses).
+ */
 export async function POST(request: Request) {
+  if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const limit = checkRateLimit(`password-reset-confirm:ip:${clientIp(request)}`, 20, 10 * 60 * 1000);
+  if (!limit.ok) return NextResponse.json({ error: "Too many tries. Try again later." }, { status: 429 });
   try {
-    const { token, newPassword } = await request.json();
+    const body = await request.json().catch(() => null);
+    const token: unknown = body?.token;
+    if (typeof token !== "string" || !token) return NextResponse.json({ error: "Invalid or expired link" }, { status: 400 });
+    const creds = readCredentials(body);
+    if (!creds.ok) return NextResponse.json({ error: "Reload the page and try again.", detail: creds.error }, { status: 400 });
+    const password = await credentialColumns(creds.credentials);
 
-    if (typeof token !== "string" || !token) {
-      return NextResponse.json({ error: "Invalid or expired link" }, { status: 400 });
-    }
-    if (typeof newPassword !== "string" || newPassword.length < 8) {
-      return NextResponse.json({ error: "Password must be at least 8 characters" }, { status: 400 });
-    }
-
-    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-
-    const [row] = await db
-      .select({ id: passwordResetTokens.id, userId: passwordResetTokens.userId })
-      .from(passwordResetTokens)
-      .where(and(
-        eq(passwordResetTokens.tokenHash, tokenHash),
-        // An app's first-password token chooses a first password only (lib/setup-codes.ts), never resets one.
-        eq(passwordResetTokens.purpose, "reset"),
-        isNull(passwordResetTokens.usedAt),
-        gt(passwordResetTokens.expiresAt, new Date()),
-      ))
-      .limit(1);
-
-    if (!row) {
-      return NextResponse.json({ error: "Invalid or expired link" }, { status: 400 });
-    }
-
-    const passwordHash = await hashPassword(newPassword);
-    const now = new Date();
-
-    await db.update(users)
-      .set({ passwordHash, updatedAt: now })
-      .where(eq(users.id, row.userId));
-
-    await db.update(passwordResetTokens)
-      .set({ usedAt: now })
-      .where(eq(passwordResetTokens.id, row.id));
-
+    // The token is spent and the password set together; of two tries at once, one does both.
+    const done = await db.transaction(async (tx) => {
+      const now = new Date();
+      const [spent] = await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(usableResetToken(resetTokenHash(token), now))
+        .returning({ userId: passwordResetTokens.userId });
+      if (!spent) return false;
+      await tx.update(users).set({ ...password, ...vaultResetColumns(), updatedAt: now }).where(eq(users.id, spent.userId));
+      return true;
+    });
+    if (!done) return NextResponse.json({ error: "Invalid or expired link" }, { status: 400 });
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

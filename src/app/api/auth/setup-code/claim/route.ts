@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { count, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
-import { hashPassword } from "@/lib/auth/password";
+import { readCredentials } from "@/lib/auth/accounts";
 import { signToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { fromThisSite } from "@/lib/ide-auth";
@@ -11,10 +11,12 @@ import { REFUSALS, redeemSetupCode } from "@/lib/setup-codes";
 import { doorLimit } from "../door";
 
 /**
- * POST { code, password } from athion.me's door: the member chooses a password with their setup
- * code. Spends the code, sets the password (replacing any: a new code from the owner is how a
- * forgotten one is replaced) and signs the browser in. `{ ok, name, memberNumber }`, or
- * `{ error, reason }` as lib/setup-codes.ts's REFUSALS.
+ * POST { code, salt, kdf, authKey } from athion.me's door: the member chooses a password with
+ * their setup code. The page checked the password rules and derived the authKey with a fresh salt;
+ * Athion never receives the password. Spends the code, sets the password (replacing any: a new
+ * code from the owner is how a forgotten one is replaced, and then, as with a reset by email, the
+ * Flux DM vault goes) and signs the browser in. `{ ok, name, memberNumber }`, or `{ error, reason }`
+ * as lib/setup-codes.ts's REFUSALS.
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -22,12 +24,12 @@ export async function POST(request: Request) {
   if (!limit.ok) return NextResponse.json({ error: REFUSALS.busy.error, reason: "busy" }, { status: 429 });
 
   const body = await request.json().catch(() => null);
-  const password: unknown = body?.password;
-  if (typeof password !== "string" || password.length < 8) {
-    return NextResponse.json({ error: "Choose a password of at least 8 characters.", reason: "password" }, { status: 400 });
+  const creds = readCredentials(body);
+  if (!creds.ok) {
+    return NextResponse.json({ error: "Reload the page and choose your password again.", reason: "password", detail: creds.error }, { status: 400 });
   }
 
-  const result = await redeemSetupCode(body?.code, "web", { passwordHash: await hashPassword(password) });
+  const result = await redeemSetupCode(body?.code, "web", { credentials: creds.credentials });
   if (!result.ok) {
     const { status, error } = REFUSALS[result.reason];
     return NextResponse.json({ error, reason: result.reason }, { status });

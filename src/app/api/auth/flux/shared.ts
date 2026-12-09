@@ -57,12 +57,32 @@ export type FluxCaller = {
   check: (key: string) => Promise<KeyCheck>;
 };
 
+/** What a session check says about its session, as Flux sends it; refused (400) when malformed. */
+type SessionFacts = { session: string; sealed: boolean; proven: boolean; device: string | null };
+
+function readSessionFacts(body: Record<string, unknown>): { ok: true; facts: SessionFacts } | { ok: false; response: NextResponse } {
+  const bad = (error: string) => ({ ok: false as const, response: refusals.bad(error) });
+  if (typeof body.session !== "string" || !SESSION_RE.test(body.session)) return bad("session must be the Flux session's id: 43 characters of base64url.");
+  for (const flag of ["sealed", "proven"] as const) {
+    if (body[flag] !== undefined && typeof body[flag] !== "boolean") return bad(`${flag} must be true or false.`);
+  }
+  const sealed = body.sealed === true;
+  let device: string | null = null;
+  if (body.device !== undefined) {
+    if (typeof body.device !== "string" || !SESSION_RE.test(body.device)) return bad("device must be base64url of the SHA-256 of the computer's id: 43 characters.");
+    if (!sealed) return bad("device is sent only with sealed: true.");
+    device = body.device;
+  }
+  return { ok: true, facts: { session: body.session, sealed, proven: body.proven === true, device } };
+}
+
 /**
  * Who a key-checking request is about, and whether it may check a key now (rate-limit.ts,
  * checkAppPasswordAttempt): `field` is "login" (an email or a username, at sign-in, where there is
- * no session) or "email" (with the asking Flux `session`, which is required then, and `sealed`,
- * optional: true only when that session's computer is sealed in the account's latest key backup;
- * an unsealed session's wrong keys also count against the account's shared failures).
+ * no session) or "email" (with the asking Flux `session`, which is required then, and optionally
+ * `sealed: true` when the session's computer is sealed in the account's latest key backup, with
+ * that computer's `device`, and `proven: true` when the session proved the password). A sealed or
+ * proven session is a keyholder, with failures of its own; anything else shares the account's.
  */
 export async function callerFor(
   body: Record<string, unknown>,
@@ -72,21 +92,18 @@ export async function callerFor(
   if (!login || (field === "email" && !login.includes("@"))) {
     return { ok: false, response: refusals.bad(field === "email" ? "email must be an email address." : "login must be an email or a username.") };
   }
-  let session: string | null = null;
-  let sealed = false;
+  let facts: SessionFacts | null = null;
   if (field === "email") {
-    if (typeof body.session !== "string" || !SESSION_RE.test(body.session)) {
-      return { ok: false, response: refusals.bad("session must be the Flux session's id: 43 characters of base64url.") };
-    }
-    session = body.session;
-    if (body.sealed !== undefined && typeof body.sealed !== "boolean") return { ok: false, response: refusals.bad("sealed must be true or false.") };
-    sealed = body.sealed === true;
+    const read = readSessionFacts(body);
+    if (!read.ok) return read;
+    facts = read.facts;
   }
   const address = readClientAddress(body);
   if (!address.ok) return address;
   const account = await findAccount(login);
   const bucket = account?.email ?? login;
-  const limit = checkAppPasswordAttempt("flux", bucket, address.value, session, sealed);
+  const s = facts ?? { session: null, sealed: false, proven: false, device: null };
+  const limit = checkAppPasswordAttempt("flux", bucket, address.value, s.session, s.sealed, s.proven, s.device);
   if (!limit.ok) return { ok: false, response: refusals.busy(limit.retryAfterMs) };
   return {
     ok: true,
@@ -94,7 +111,9 @@ export async function callerFor(
       account,
       check: async (key) => {
         const checked = await checkKey(account, key, "flux");
-        if (!checked.ok && checked.reason === "invalid") recordAppPasswordFailure("flux", bucket, session, sealed);
+        if (!checked.ok && checked.reason === "invalid") {
+          recordAppPasswordFailure("flux", bucket, s.session, s.sealed, s.proven, s.device, address.value);
+        }
         return checked;
       },
     },

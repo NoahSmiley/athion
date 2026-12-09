@@ -5,7 +5,7 @@ import { isAuthKey } from "@/lib/auth/kdf";
 import { bodyOf, callerFor, json, keyRefusal, refusals, refusesWebKeyHash, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, oldAuthKey, salt, kdf, authKey, session, sealed?, clientAddress? } from Flux's
+ * POST { email, oldAuthKey, salt, kdf, authKey, session, sealed?, proven?, device?, clientAddress? } from Flux's
  * server: a member changes their password in Flux. The app derived oldAuthKey (the current
  * password's fluxKey) and, from the new password with a fresh salt, authKey (its fluxKey), and
  * checked the password rules. Only the flux verifier is set from the new key; the web verifier is

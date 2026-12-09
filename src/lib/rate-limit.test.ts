@@ -9,7 +9,9 @@ import {
   ACCOUNT_FAILURES,
   APP_PASSWORD_CHECKS_PER_MINUTE,
   APP_PRELOGINS_PER_MINUTE,
-  OVERALL_FAILURES,
+  KEYHOLDER_CAP,
+  KEYHOLDER_FAILURES,
+  OTHERS_CAP,
   addressBucket,
   checkAppFirstPasswordAttempt,
   checkAppPasswordAttempt,
@@ -70,58 +72,94 @@ test("athion.me: only wrong keys count against an account; right ones, however m
   assert.ok(held.retryAfterMs > 0);
 });
 
-test("Flux: one session's wrong keys hold off only that session; another session, and sign-in, go on", () => {
+test("Flux: a keyholder's wrong keys hold off only that keyholder: a stolen sealed computer waits, the owner's computer, a proven session and sign-in go on", () => {
   const email = `${unique("member")}@example.test`;
-  const stolen = "s".repeat(43);
-  const owner = "o".repeat(43);
+  const stolenDevice = "d".repeat(43);
   for (let i = 0; i < 10; i++) {
-    assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), stolen).ok, true);
-    recordAppPasswordFailure("flux", email, stolen);
+    const session = unique("stolen").padEnd(43, "s");
+    assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), session, true, false, stolenDevice).ok, true);
+    recordAppPasswordFailure("flux", email, session, true, false, stolenDevice);
   }
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), stolen).ok, false, "the stolen computer's session is held off");
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), owner).ok, true, "the owner's own session still confirms");
+  // Every session minted on the stolen computer is the same computer.
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), unique("stolen").padEnd(43, "s"), true, false, stolenDevice).ok, false, "the stolen computer is held off, whatever session");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "o".repeat(43), true, false, "m".repeat(43)).ok, true, "the owner's sealed computer confirms");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "p".repeat(43), false, true).ok, true, "a session that proved the password confirms");
   assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, true, "and sign-in still works");
 });
 
-test("Flux: sign-in failures (no session) fill the account's bucket at 25: unsealed sessions share it, sealed ones don't", () => {
+test("Flux: the shared 25 never refuses on its own; while it is full an address that guessed wrong waits and a fresh one gets its check", () => {
   const email = `${unique("member")}@example.test`;
-  for (let i = 0; i < 25; i++) {
-    assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, true);
-    recordAppPasswordFailure("flux", email);
+  const a = unique("a");
+  const b = unique("b");
+  const c = unique("c");
+  for (const [address, n] of [[a, 10], [b, 10], [c, 5]] as const) {
+    for (let i = 0; i < n; i++) {
+      assert.equal(checkAppPasswordAttempt("flux", email, address).ok, true);
+      recordAppPasswordFailure("flux", email, null, false, false, null, address);
+    }
   }
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, false);
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "x".repeat(43)).ok, false, "a session whose computer isn't sealed shares the account's failures");
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "x".repeat(43), true).ok, true, "a sealed computer's session has its own");
+  assert.equal(checkAppPasswordAttempt("flux", email, c).ok, false, "an address that already guessed wrong waits while the bucket is full");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("fresh")).ok, true, "a fresh address gets its check: a correct key from it goes through");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("fresh"), "x".repeat(43)).ok, true, "so does an unsealed, unproven session from a fresh address");
+  assert.equal(checkAppPasswordAttempt("flux", email, c, "y".repeat(43), true).ok, true, "a keyholder never waits on the shared bucket");
   // athion.me counts apart from Flux.
   assert.equal(checkPasswordAttempt(from(unique("ip")), email).ok, true);
 });
 
-test("Flux: unsealed sessions minted for one account share 25 failures; sealed ones get 10 each, up to 100 for the account", () => {
+test("Flux: under attack, a /48 gets two wrong keys, however many /64s it walks through", () => {
+  const email = `${unique("member")}@example.test`;
+  for (let i = 0; i < 25; i++) {
+    const address = unique("fill");
+    checkAppPasswordAttempt("flux", email, address);
+    recordAppPasswordFailure("flux", email, null, false, false, null, address);
+  }
+  const net = `2001:db8:${(0x7000 + n).toString(16)}`;
+  let wrong = 0;
+  for (let i = 0; i < 20; i++) {
+    const address = `${net}:${i.toString(16)}::1`;
+    if (!checkAppPasswordAttempt("flux", email, address).ok) continue;
+    recordAppPasswordFailure("flux", email, null, false, false, null, address);
+    wrong++;
+  }
+  assert.equal(wrong, 2);
+  assert.equal(checkAppPasswordAttempt("flux", email, `2001:db8:${(0x7100 + n).toString(16)}:1::1`).ok, true, "another /48 still gets its check");
+});
+
+test("Flux: the others' cap holds the account at 100 wrong keys on that path, even from fresh addresses", () => {
   const email = `${unique("member")}@example.test`;
   let accepted = 0;
-  for (let s = 0; s < 10; s++) {
-    const session = unique("minted").padEnd(43, "m");
-    for (let i = 0; i < 10; i++) {
-      if (!checkAppPasswordAttempt("flux", email, unique("ip"), session).ok) continue;
-      recordAppPasswordFailure("flux", email, session);
+  for (let i = 0; i < 150; i++) {
+    const address = unique("leaked-secret");
+    if (!checkAppPasswordAttempt("flux", email, address).ok) continue;
+    recordAppPasswordFailure("flux", email, null, false, false, null, address);
+    accepted++;
+  }
+  assert.equal(accepted, OTHERS_CAP);
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("fresh")).ok, false);
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("fresh"), "k".repeat(43), false, true).ok, true, "a keyholder isn't held off by it");
+});
+
+test("Flux: keyholders get 10 each, by device when sealed, by session when proven, and 100 for the account together", () => {
+  const email = `${unique("member")}@example.test`;
+  let accepted = 0;
+  for (let s = 0; s < 15; s++) {
+    const session = unique("proven").padEnd(43, "p");
+    for (let i = 0; i < 12; i++) {
+      if (!checkAppPasswordAttempt("flux", email, unique("ip"), session, false, true).ok) continue;
+      recordAppPasswordFailure("flux", email, session, false, true);
       accepted++;
     }
   }
-  assert.equal(accepted, ACCOUNT_FAILURES, "unsealed: the account's 25, however many sessions");
+  assert.equal(accepted, KEYHOLDER_CAP, "10 per proven session, never past the account's 100");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), unique("fresh").padEnd(43, "f"), true, false, "z".repeat(43)).ok, false, "a fresh sealed computer waits too");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, true, "sign-in isn't held off by keyholders' failures");
 
+  // A sealed computer without a device id counts by session.
   const other = `${unique("member")}@example.test`;
-  let sealedAccepted = 0;
-  for (let s = 0; s < 15; s++) {
-    const session = unique("sealed").padEnd(43, "s");
-    for (let i = 0; i < 12; i++) {
-      if (!checkAppPasswordAttempt("flux", other, unique("ip"), session, true).ok) continue;
-      recordAppPasswordFailure("flux", other, session, true);
-      sealedAccepted++;
-    }
-  }
-  assert.equal(sealedAccepted, OVERALL_FAILURES, "sealed: 10 per session, but never past the account's 100");
-  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip"), unique("fresh").padEnd(43, "f"), true).ok, false, "a fresh sealed session waits too");
-  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip")).ok, false, "and sign-in");
+  for (let i = 0; i < 10; i++) recordAppPasswordFailure("flux", other, "q".repeat(43), true);
+  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip"), "q".repeat(43), true).ok, false);
+  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip"), "r".repeat(43), true).ok, true);
+  assert.equal(KEYHOLDER_FAILURES, 10);
 });
 
 test("every Flux-wide ceiling gives one IPv6 /48 at most a tenth of itself; another /48 and IPv4 go on", () => {

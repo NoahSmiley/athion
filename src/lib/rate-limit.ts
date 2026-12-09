@@ -101,10 +101,11 @@ export function clientIp(request: Request): string {
 // member's right password costs nothing. A check is refused while its failure bucket is full.
 const PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 const PER_ADDRESS = 10;
-/** Wrong keys an account takes every 15 minutes, from anyone signing in (no session). */
+/**
+ * Wrong keys an account takes every 15 minutes from anyone signing in: on athion.me, a cap; through
+ * an app, the shared bucket, which never refuses on its own (checkAppPasswordAttempt).
+ */
 export const ACCOUNT_FAILURES = 25;
-/** Wrong keys one Flux session of an account takes every 15 minutes (confirm, vault, vault-replace, password). */
-export const SESSION_FAILURES = 10;
 
 const refusedWhileFull = (key: string, max: number): Limit => {
   const full = rateLimitReached(key, max);
@@ -159,8 +160,12 @@ function appCeiling(key: string, max: number, clientAddress: string | null): Lim
  */
 export const APP_PASSWORD_CHECKS_PER_MINUTE = 600;
 
-/** Wrong keys an account takes every 15 minutes through an app, from every session and sign-in together. */
-export const OVERALL_FAILURES = 100;
+/** Wrong keys one keyholder (a sealed computer, or a session that proved the password) takes every 15 minutes. */
+export const KEYHOLDER_FAILURES = 10;
+/** Wrong keys an account takes every 15 minutes across all its keyholder checks: bounds an app that calls every session sealed or proven. */
+export const KEYHOLDER_CAP = 100;
+/** Wrong keys an account takes every 15 minutes across every other check (its shared 25 included): bounds a leaked app secret, which can name any address. */
+export const OTHERS_CAP = 100;
 
 /**
  * Every request from an app's server (Flux's /api/auth/flux routes) comes from that server's
@@ -170,45 +175,98 @@ export const OVERALL_FAILURES = 100;
 const appAddressKey = (app: string, clientAddress: string | null) => `${app}:${clientAddress === null ? "(none)" : addressBucket(clientAddress)}`;
 
 /**
- * The failure buckets a check through an app counts in, with their sizes:
- * - a sign-in (no session): the account's, 25;
- * - a signed-in session's check (confirm, vault, vault-replace, password): the (account, session)
- *   pair's, 10, and unless the app says the session's computer is `sealed` in the account's latest
- *   key backup, the account's too (25, shared with sign-in), since sessions anyone signed in can
- *   mint would otherwise each bring 10 of their own;
- * - always, the account's overall cap, 100, which bounds an app that invents sessions or calls
- *   every one sealed.
+ * Which failures a check through an app counts in (docs/PASSWORD_VAULT.md, "Rate limits"):
+ * - a keyholder check (a session that is `sealed`, its computer sealed in the account's latest key
+ *   backup, or `proven`, it proved the password): its own 10, keyed by `device` when sealed and
+ *   given (many sessions minted on one computer are still one computer), else by session; and the
+ *   account's keyholder cap of 100. Nobody without the password or one of the member's computers
+ *   adds to these, so anonymous guessing never holds a keyholder off.
+ * - every other check (sign-ins; sessions neither sealed nor proven): the account's shared 25,
+ *   which never refuses on its own (see checkAppPasswordAttempt), and the others' cap of 100.
  */
-function appFailureBuckets(app: string, email: string, session: string | null, sealed: boolean): [string, number][] {
-  const buckets: [string, number][] = [];
-  if (session !== null) buckets.push([`app-login:fail:${app}:${email}:session:${session}`, SESSION_FAILURES]);
-  if (session === null || !sealed) buckets.push([`app-login:fail:${app}:${email}`, ACCOUNT_FAILURES]);
-  buckets.push([`app-login:fail-all:${app}:${email}`, OVERALL_FAILURES]);
-  return buckets;
+function appFailureKind(app: string, email: string, session: string | null, sealed: boolean, proven: boolean, device: string | null) {
+  if (session !== null && (sealed || proven)) {
+    const own = sealed && device ? `device:${device}` : `session:${session}`;
+    return { keyholder: true as const, own: `app-login:kh:${app}:${email}:${own}`, cap: `app-login:kh-all:${app}:${email}` };
+  }
+  return { keyholder: false as const, shared: `app-login:shared:${app}:${email}`, cap: `app-login:others-all:${app}:${email}` };
 }
 
+/** Wrong keys on one account from one /64 (an IPv4 address), and from its /48, on the others' path. */
+const wrongFrom = (app: string, email: string, clientAddress: string | null) => {
+  const net = network48(clientAddress);
+  return {
+    net64: `app-login:wrong64:${app}:${email}:${clientAddress === null ? "(none)" : addressBucket(clientAddress)}`,
+    net48: net === null ? null : `app-login:wrong48:${app}:${email}:${net}`,
+  };
+};
+
 /**
- * A password check through an app's server: against the member address (10 every 15 minutes),
- * then the app's ceiling (and its /48 share), then refused while any failure bucket it counts in is
- * full (appFailureBuckets). Buckets of the app's own: hammering athion.me's sign-in can't lock a
- * member out of the app, nor the reverse. Counts no failure: recordAppPasswordFailure does, for a
- * wrong key.
+ * A password check through an app's server, before the key is looked at: against the member
+ * address (10 every 15 minutes, every check), then the app's ceiling (and its /48 share), then:
+ * - a keyholder check is refused while its own 10 or the account's keyholder cap is full;
+ * - any other check is refused while the others' cap is full. The account's shared 25 never
+ *   refuses on its own: while it is full, an address (/64) that already has a wrong key on this
+ *   account in the window is refused, and so is a /48 with 2 or more; a fresh address still gets
+ *   its check, so a correct key from it goes through.
+ * Counts no failure: recordAppPasswordFailure does, for a wrong key.
  */
-export function checkAppPasswordAttempt(app: string, email: string, clientAddress: string | null, session: string | null = null, sealed = false): Limit {
+export function checkAppPasswordAttempt(
+  app: string,
+  email: string,
+  clientAddress: string | null,
+  session: string | null = null,
+  sealed = false,
+  proven = false,
+  device: string | null = null,
+): Limit {
   const address = checkRateLimit(`app-login:ip:${appAddressKey(app, clientAddress)}`, PER_ADDRESS, PASSWORD_WINDOW_MS);
   if (!address.ok) return limitOf(address);
   const ceiling = appCeiling(`app-login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, clientAddress);
   if (!ceiling.ok) return ceiling;
-  for (const [key, max] of appFailureBuckets(app, email, session, sealed)) {
-    const full = refusedWhileFull(key, max);
-    if (!full.ok) return full;
+  const kind = appFailureKind(app, email, session, sealed, proven, device);
+  if (kind.keyholder) {
+    const own = refusedWhileFull(kind.own, KEYHOLDER_FAILURES);
+    return own.ok ? refusedWhileFull(kind.cap, KEYHOLDER_CAP) : own;
   }
-  return OK;
+  const cap = refusedWhileFull(kind.cap, OTHERS_CAP);
+  if (!cap.ok) return cap;
+  const shared = rateLimitReached(kind.shared, ACCOUNT_FAILURES);
+  if (!shared.reached) return OK;
+  // Under attack: an address that already guessed wrong waits; a fresh one gets its check.
+  const from = wrongFrom(app, email, clientAddress);
+  const net64 = refusedWhileFull(from.net64, 1);
+  if (!net64.ok) return net64;
+  return from.net48 === null ? OK : refusedWhileFull(from.net48, 2);
 }
 
-/** A wrong key through an app's server: one failure in each bucket the check counted in. */
-export function recordAppPasswordFailure(app: string, email: string, session: string | null = null, sealed = false): void {
-  for (const [key] of appFailureBuckets(app, email, session, sealed)) countRateLimit(key, PASSWORD_WINDOW_MS);
+/**
+ * A wrong key through an app's server: one failure in each bucket the check counts in. On the
+ * others' path, `clientAddress` (when given) also marks the address and its /48 as having guessed
+ * wrong on this account, which is what holds it off while the shared bucket is full.
+ */
+export function recordAppPasswordFailure(
+  app: string,
+  email: string,
+  session: string | null = null,
+  sealed = false,
+  proven = false,
+  device: string | null = null,
+  clientAddress?: string | null,
+): void {
+  const kind = appFailureKind(app, email, session, sealed, proven, device);
+  if (kind.keyholder) {
+    countRateLimit(kind.own, PASSWORD_WINDOW_MS);
+    countRateLimit(kind.cap, PASSWORD_WINDOW_MS);
+    return;
+  }
+  countRateLimit(kind.shared, PASSWORD_WINDOW_MS);
+  countRateLimit(kind.cap, PASSWORD_WINDOW_MS);
+  if (clientAddress !== undefined) {
+    const from = wrongFrom(app, email, clientAddress);
+    countRateLimit(from.net64, PASSWORD_WINDOW_MS);
+    if (from.net48 !== null) countRateLimit(from.net48, PASSWORD_WINDOW_MS);
+  }
 }
 
 /** Pre-logins an app's server may ask a minute: a lookup or an HMAC each, so sized for many addresses at once. */

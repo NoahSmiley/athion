@@ -3,7 +3,7 @@ import { isAuthKey, isDmVault } from "@/lib/auth/kdf";
 import { bodyOf, callerFor, json, keyRefusal, refusals, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, authKey, dmVault, current, session, sealed?, clientAddress? } from Flux's server: a key
+ * POST { email, authKey, dmVault, current, session, sealed?, proven?, device?, clientAddress? } from Flux's server: a key
  * change (removing a computer, starting over) replaces the vault with one holding a new V, which
  * the computer making the change seals the new backup key with in the same step. A compare-and-swap:
  * it happens only while the stored vault is exactly `current` (the vault string being replaced).

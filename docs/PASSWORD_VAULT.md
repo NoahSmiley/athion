@@ -92,7 +92,9 @@ still drop and bump, because there the old V's sealing key is gone.
 
 After a restore of Athion's database from a backup, every epoch goes up by 1000 at once
 (`docs/OPERATIONS.md`): a restore may undo password changes, and Flux keeps the highest epoch it
-saw, so an epoch must never go back.
+saw, so an epoch must never go back. Every session generation (section 3b) goes up by one in the
+same statement, for the same reason: athion.me sessions a password change had ended must not come
+back.
 
 ## 3a. athion.me's key after a password set in Flux
 

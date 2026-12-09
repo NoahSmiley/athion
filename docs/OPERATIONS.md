@@ -112,8 +112,9 @@ are unchanged on the wire; the pages those links open now derive the password in
      `/rack` still draws its 3D rack;
    - signing in on athion.me with the founder account asks for a new password once (the upgrade),
      then signs in: `select password_hash is null, web_auth_key_hash is not null,
-     flux_auth_key_hash is not null, dm_vault_epoch from users where role = 'founder'` gives
-     `t, t, t, 1`;
+     flux_auth_key_hash is not null, dm_vault_epoch, session_generation from users where role =
+     'founder'` gives `t, t, t, 1, 1`, and a browser that was signed in as the founder before the
+     upgrade is sent to sign in on its next page;
    - `curl -s -X POST https://athion.me/api/auth/flux/prelogin -H "Authorization: Bearer $IDE_APP_SECRET_FLUX" -H 'content-type: application/json' -d '{"login":"nobody@example.com"}'`
      answers `{ salt, kdf }`, and the same without the header answers 401;
    - `/api/auth/flux/vault-status` with the same header and `{"email":"nobody@example.com"}`
@@ -158,7 +159,9 @@ the command again.
 
 A password changed or reset anywhere (athion.me, Flux, a reset email, a setup code at the door)
 ends every athion.me session of that account, on every browser; the browser that changed it in
-Settings stays signed in with a new session.
+Settings stays signed in with a new session. Every request with a session cookie now reads the
+user's `session_generation` (one primary-key lookup); if the database can't answer, the request is
+treated as signed out.
 
 Flux's password-check limits live in memory (`docs/PASSWORD_VAULT.md`, section 7), and so does
 the list of computers and sessions Athion has seen pass a check: a restart empties both. Right
@@ -168,16 +171,22 @@ lets a computer with no wrong key of its own through.
 Rolling back: the previous release ignores the new columns, but it signs in only with
 `password_hash`, which upgraded and new accounts no longer have. After a rollback those members
 need a reset by email or a setup code (or the backup, while it exists, restored for them). The
-Flux DM vaults stay in the table untouched.
+Flux DM vaults stay in the table untouched. Session tokens the previous release signs carry no
+generation, so after rolling forward again they count as 0: accounts whose generation went up are
+signed out and sign in again.
 
 ## Restoring Athion's database from a backup
 
 Right after any restore of the users table, before Athion serves again, move every vault epoch on
-by 1000 in one statement:
+by 1000, and every session generation on by one, in one statement:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'UPDATE users SET dm_vault_epoch = dm_vault_epoch + 1000'
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'UPDATE users SET dm_vault_epoch = dm_vault_epoch + 1000, session_generation = session_generation + 1'
 ```
+
+The session generations go back with a restore too, which would bring back athion.me sessions that
+a password change since the backup had ended; moving every one on ends every athion.me session
+instead, and everyone signs in again.
 
 Why: a restore can undo password changes, resets and vault drops made since the backup, putting
 epochs back to older numbers. Flux keeps the highest epoch it has seen for each account and only

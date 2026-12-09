@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { CspGuard } from "@/components/password/csp-guard";
 import { ConfirmForm, RequestForm } from "./reset-forms";
 
 export const metadata: Metadata = { title: "Reset password", robots: { index: false } };
@@ -10,5 +11,10 @@ export const metadata: Metadata = { title: "Reset password", robots: { index: fa
 export default async function ResetPasswordPage({ searchParams }: { searchParams: Promise<{ token?: string | string[] }> }) {
   await connection();
   const { token } = await searchParams;
-  return typeof token === "string" && token ? <ConfirmForm token={token} /> : <RequestForm />;
+  return (
+    <>
+      <CspGuard />
+      {typeof token === "string" && token ? <ConfirmForm token={token} /> : <RequestForm />}
+    </>
+  );
 }

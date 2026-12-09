@@ -46,8 +46,9 @@ export function Header({ user }: { user: HeaderUser }) {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
       new BroadcastChannel("auth").postMessage("logout");
-      router.push("/");
-      router.refresh();
+      // A full load: signed out, "/" is the door, whose password fields need their own
+      // Content-Security-Policy (lib/csp.ts), which a client-side navigation wouldn't bring.
+      window.location.assign("/");
     } finally {
       setBusy(false);
     }

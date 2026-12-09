@@ -15,8 +15,7 @@ export const DOCUMENT_WIDTH_SCRIPT = `(function(){var d=document.documentElement
 
 const documentWidthHash = `'sha256-${createHash("sha256").update(DOCUMENT_WIDTH_SCRIPT).digest("base64")}'`;
 
-/** Pages that take a password (signed out, "/" is /welcome). */
-export const PASSWORD_PAGES = new Set(["/welcome", "/login", "/signup", "/reset-password", "/settings", "/auth/password", "/auth/ide-login"]);
+export { PASSWORD_PAGES } from "./password-pages";
 
 export const newNonce = () => randomBytes(16).toString("base64");
 

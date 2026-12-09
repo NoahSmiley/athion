@@ -107,16 +107,16 @@ async function memberById(conn: Conn, id: string): Promise<Member | null> {
       username: users.username,
       displayName: users.displayName,
       passwordHash: users.passwordHash,
-      webAuthKeyHash: users.webAuthKeyHash,
+      fluxAuthKeyHash: users.fluxAuthKeyHash,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
-  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!(u.passwordHash || u.webAuthKeyHash) } : null;
+  return u ? { id: u.id, email: u.email, username: u.username, name: nameOf(u), hasPassword: !!(u.passwordHash || u.fluxAuthKeyHash) } : null;
 }
 
 /** An account with no password of either kind: neither a bcrypt hash from before nor verifiers. */
-const noPassword = () => and(isNull(users.passwordHash), isNull(users.webAuthKeyHash));
+const noPassword = () => and(isNull(users.passwordHash), isNull(users.fluxAuthKeyHash));
 
 /** Why the code with this hash can't be used: it was used, revoked or has expired, or there is none. */
 async function why(conn: Conn, hash: string): Promise<CodeRefusal> {

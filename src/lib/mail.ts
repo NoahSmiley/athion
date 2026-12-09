@@ -36,6 +36,19 @@ export async function sendMail({ to, subject, text }: SendArgs): Promise<void> {
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://athion.me";
 
+export function webKeyEmail(token: string) {
+  // In the fragment: browsers never send it to a server, so it reaches no log.
+  const url = `${SITE}/auth/finish-sign-in#t=${encodeURIComponent(token)}`;
+  return {
+    subject: "Finish signing in to Athion",
+    text:
+      `Someone (probably you) signed in on athion.me with a password set in Flux.\n\n` +
+      `To finish, open this link within 30 minutes and enter that password once more:\n${url}\n\n` +
+      `If it wasn't you, ignore this email: nothing changes unless the link is opened and your password entered.\n\n` +
+      `— Athion`,
+  };
+}
+
 export function passwordResetEmail(token: string) {
   const url = `${SITE}/reset-password?token=${encodeURIComponent(token)}`;
   return {

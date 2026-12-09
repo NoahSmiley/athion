@@ -189,6 +189,7 @@ html:has(.door), html:has(.door) body { background: #000; color-scheme: dark; }
 .door-form input::placeholder { color: rgba(255, 255, 255, 0.35); }
 .door-form input:focus { border-color: rgba(255, 255, 255, 0.45); }
 .door-form .door-status { margin: 0; }
+.door-status[data-notice] { color: rgba(255, 255, 255, 0.82); }
 .door-primary { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 28px; border: 0; border-radius: 2.5rem; background: #fff; color: #000; font: inherit; font-size: 15px; font-weight: 500; line-height: 1; text-decoration: none; cursor: pointer; transition: background-color 0.2s, opacity 0.2s; }
 .door-primary:hover { background: rgba(255, 255, 255, 0.85); }
 .door-primary:disabled { opacity: 0.55; cursor: default; }

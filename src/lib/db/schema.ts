@@ -32,9 +32,9 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check("users_kdf_check", sql`(${t.kdfSalt} is null) = (${t.kdfParams} is null)`),
-  check("users_verifiers_check", sql`(${t.webAuthKeyHash} is null) = (${t.fluxAuthKeyHash} is null)`),
-  check("users_auth_key_check", sql`${t.webAuthKeyHash} is null or ${t.kdfSalt} is not null`),
-  check("users_one_password_check", sql`${t.passwordHash} is null or ${t.webAuthKeyHash} is null`),
+  check("users_web_key_check", sql`${t.webAuthKeyHash} is null or ${t.fluxAuthKeyHash} is not null`),
+  check("users_auth_key_check", sql`${t.fluxAuthKeyHash} is null or ${t.kdfSalt} is not null`),
+  check("users_one_password_check", sql`${t.passwordHash} is null or ${t.fluxAuthKeyHash} is null`),
   check("users_dm_vault_check", sql`${t.dmVault} is null or ${t.fluxAuthKeyHash} is not null`),
 ]);
 
@@ -62,9 +62,17 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   /**
    * "reset": the emailed link. "first-password": a token an app keeps for a member who redeemed
    * a setup code there; it chooses their first password, once, while the account has none.
+   * "web-key": the emailed link that finishes signing in on athion.me after a password set in
+   * Flux (lib/auth/accounts.ts, issueWebKeyLink).
    */
   purpose: text("purpose").notNull().default("reset"),
-});
+  /** For "web-key": base64url SHA-256 of the webKey the link was asked for with. */
+  keyHash: text("key_hash"),
+  /** For "web-key": the account's salt when it was asked for; a password set since voids it. */
+  kdfSalt: text("kdf_salt"),
+}, (t) => [
+  check("password_reset_tokens_web_key_check", sql`${t.purpose} <> 'web-key' or (${t.keyHash} is not null and ${t.kdfSalt} is not null)`),
+]);
 
 // One-time setup codes for members the owner adds (lib/setup-codes.ts). Only an HMAC of the
 // 12 digits is kept. One use, seven days; a member has at most one open code.

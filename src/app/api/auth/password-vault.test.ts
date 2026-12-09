@@ -250,4 +250,38 @@ describe("password routes on athion.me", { skip: skipUnlessServer }, () => {
     const own = await deriveKeys(PASSWORD, k.salt, k.kdf);
     assert.deepEqual([derived.webKey, derived.fluxKey], [own.webKey, own.fluxKey], "pre-login gives the account's own salt");
   });
+
+  test("a signed-in browser approves at most 10 app sign-ins an hour per account, and an address 30", async () => {
+    const codes: string[] = [];
+    const newCode = async () => {
+      const res = await call("/api/auth/ide/initiate", { method: "POST", origin: null });
+      assert.equal(res.status, 200, res.text);
+      codes.push(res.body.code);
+      return res.body.code as string;
+    };
+    try {
+      const a = who();
+      await insertKeyed(db, { ...a, password: PASSWORD });
+      const cookie = await signIn(a.email, PASSWORD);
+      for (let i = 0; i < 10; i++) {
+        assert.equal((await call("/api/auth/ide/approve", { json: { code: await newCode() }, cookie })).status, 200, `approval ${i + 1}`);
+      }
+      const busy = await call("/api/auth/ide/approve", { json: { code: await newCode() }, cookie });
+      assert.deepEqual([busy.status, busy.body.reason], [429, "busy"]);
+      assert.ok(Number(busy.headers.get("retry-after")) > 0);
+
+      // One address, several accounts: 30 an hour from it.
+      const ip = `pv-approve-${run}`;
+      let approved = 0;
+      for (let acct = 0; acct < 4; acct++) {
+        const b = who();
+        await insertKeyed(db, { ...b, password: PASSWORD });
+        const c = await signIn(b.email, PASSWORD);
+        for (let i = 0; i < 9; i++) if ((await call("/api/auth/ide/approve", { json: { code: await newCode() }, cookie: c, ip })).status === 200) approved++;
+      }
+      assert.equal(approved, 30);
+    } finally {
+      await db.query("delete from ide_auth_codes where code = any($1)", [codes]);
+    }
+  });
 });

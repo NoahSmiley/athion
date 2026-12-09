@@ -112,6 +112,7 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
       case "no_password":
         setError(`Your account doesn't have a password yet. Set one with Forgot password, then start again from ${appName}.`);
         return;
+      case "finish_sign_in":
       case "upgrade":
         // An account from before: its member chooses a new password at sign-in first, then comes back here.
         window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;

@@ -19,6 +19,7 @@ export default async function SettingsPage() {
       email: users.email,
       passwordHash: users.passwordHash,
       webAuthKeyHash: users.webAuthKeyHash,
+      fluxAuthKeyHash: users.fluxAuthKeyHash,
     })
     .from(users)
     .where(eq(users.id, me.id))
@@ -48,6 +49,10 @@ export default async function SettingsPage() {
       <h2 id="password" style={{ marginTop: 32 }}>Password</h2>
       {u.passwordHash || u.webAuthKeyHash ? (
         <PasswordForm email={u.email} username={u.username} />
+      ) : u.fluxAuthKeyHash ? (
+        <p className="muted">
+          You changed your password in Flux. Sign out and sign in again here with it to finish; then you can change it here too.
+        </p>
       ) : (
         <p className="muted">
           You haven&apos;t chosen a password yet. <a href="/reset-password">Set one by email</a>, or choose one in Flux.

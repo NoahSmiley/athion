@@ -3,7 +3,7 @@ import { and, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
-import { checkKey, findAccount, findAccountById, readLogin, stateOf } from "@/lib/auth/accounts";
+import { checkKey, findAccount, findAccountById, needsWebKey, readLogin, stateOf } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { REAUTH_MAX_ATTEMPTS, fromThisSite, isCode } from "@/lib/ide-auth";
 import { checkPasswordAttempt, recordPasswordFailure } from "@/lib/rate-limit";
@@ -70,6 +70,13 @@ export async function POST(request: Request) {
   if (user && stateOf(user) === "legacy") {
     return reply(
       { error: "Athion is moving your account to its new sign-in. Sign in on athion.me first, then open this link again.", reason: "upgrade", upgrade: true },
+      409,
+    );
+  }
+  // A password last set through Flux: athion.me's key is finished by signing in there (by email).
+  if (user && needsWebKey(user)) {
+    return reply(
+      { error: "You changed your password in Flux. Sign in on athion.me to finish, then open this link again.", reason: "finish_sign_in" },
       409,
     );
   }

@@ -36,14 +36,25 @@ ALTER TABLE "users" ADD COLUMN "dm_vault_updated_at" timestamp with time zone;
 
 ALTER TABLE "users" ADD CONSTRAINT "users_kdf_check" CHECK (("kdf_salt" IS NULL) = ("kdf_params" IS NULL));
 --> statement-breakpoint
--- Both verifiers, or neither.
-ALTER TABLE "users" ADD CONSTRAINT "users_verifiers_check" CHECK (("web_auth_key_hash" IS NULL) = ("flux_auth_key_hash" IS NULL));
+-- A web verifier only with a flux one. A password set through Flux sets the flux verifier alone
+-- and clears the web one, which the member's next sign-in on athion.me sets by email.
+ALTER TABLE "users" ADD CONSTRAINT "users_web_key_check" CHECK ("web_auth_key_hash" IS NULL OR "flux_auth_key_hash" IS NOT NULL);
 --> statement-breakpoint
 -- Verifiers only with the salt and parameters their keys were derived with.
-ALTER TABLE "users" ADD CONSTRAINT "users_auth_key_check" CHECK ("web_auth_key_hash" IS NULL OR "kdf_salt" IS NOT NULL);
+ALTER TABLE "users" ADD CONSTRAINT "users_auth_key_check" CHECK ("flux_auth_key_hash" IS NULL OR "kdf_salt" IS NOT NULL);
 --> statement-breakpoint
 -- The upgrade drops the bcrypt hash: an account never has both.
-ALTER TABLE "users" ADD CONSTRAINT "users_one_password_check" CHECK ("password_hash" IS NULL OR "web_auth_key_hash" IS NULL);
+ALTER TABLE "users" ADD CONSTRAINT "users_one_password_check" CHECK ("password_hash" IS NULL OR "flux_auth_key_hash" IS NULL);
 --> statement-breakpoint
 -- A vault only for an account whose password derives its key.
 ALTER TABLE "users" ADD CONSTRAINT "users_dm_vault_check" CHECK ("dm_vault" IS NULL OR "flux_auth_key_hash" IS NOT NULL);
+--> statement-breakpoint
+
+-- The emailed link that finishes signing in on athion.me after a password set in Flux ("web-key"
+-- tokens): what it was asked for with, SHA-256 of a webKey, and the account's salt at the time (a
+-- password set since voids it). Null for every other kind of token, and on every existing row.
+ALTER TABLE "password_reset_tokens" ADD COLUMN "key_hash" text;
+--> statement-breakpoint
+ALTER TABLE "password_reset_tokens" ADD COLUMN "kdf_salt" text;
+--> statement-breakpoint
+ALTER TABLE "password_reset_tokens" ADD CONSTRAINT "password_reset_tokens_web_key_check" CHECK ("purpose" <> 'web-key' OR ("key_hash" IS NOT NULL AND "kdf_salt" IS NOT NULL));

@@ -25,6 +25,7 @@ type Invite = { code: string; from: string | null; expiresAt: string };
 type Claim = { code: string; name: string | null; email: string; username: string | null; replaces: boolean };
 
 const AT_LEAST = `At least ${MIN_PASSWORD_LENGTH} characters`;
+const EMAIL_SENT = "You changed your password in Flux. We emailed you a link to finish signing in here.";
 /** The username signup makes from a name (lib/username.ts, slugify), for the password rules. */
 const usernameFrom = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
 const messageOf = (e: unknown) => (e instanceof PasswordError ? e.message : "Something went wrong. Try again.");
@@ -82,6 +83,8 @@ export function Door({
   const [fresh, setFresh] = useState("");
   const [freshAgain, setFreshAgain] = useState("");
   const [error, setError] = useState("");
+  // Not an error: what happened, shown where the error would be (the emailed link, on sign-in).
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(0);
   const [seat, setSeat] = useState<number | null>(null);
@@ -152,6 +155,7 @@ export function Door({
   useEffect(() => {
     if (mode === "join" || mode === "claim" || mode === "signin" || mode === "upgrade") firstRef.current?.focus({ preventScroll: true });
     setError("");
+    setNotice("");
   }, [mode]);
 
   const choose = async (e: React.FormEvent) => {
@@ -210,12 +214,21 @@ export function Door({
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      if ((await signInWith(email, password)) === "upgrade") {
+      const result = await signInWith(email, password);
+      if (result === "upgrade") {
         // An account from before: one screen to choose a new password, the old one kept as typed.
         setBusy(false);
         setMode("upgrade");
         preloadPasswordRules();
+        return;
+      }
+      if (result === "email-sent") {
+        // The password was set in Flux, which can't set athion.me's key: an emailed link finishes it.
+        setBusy(false);
+        setPassword("");
+        setNotice(EMAIL_SENT);
         return;
       }
       enter();
@@ -407,8 +420,8 @@ export function Door({
               <span>Password</span>
               <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
             </label>
-            <p className="door-status" role="status" aria-live="polite">
-              {error || " "}
+            <p className="door-status" data-notice={!error && !!notice || undefined} role="status" aria-live="polite">
+              {error || notice || " "}
             </p>
             <button type="submit" className="door-primary" disabled={busy}>
               {busy ? "Signing in…" : "Sign in"}

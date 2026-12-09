@@ -71,8 +71,8 @@ export async function credentialsFor(password: string, kdf: Kdf = TEST_KDF) {
 type Derived = Awaited<ReturnType<typeof credentialsFor>>;
 /** A new password as athion.me's pages send it: the webKey as authKey, and the fluxKey's hash. */
 export const asWeb = (c: Derived) => ({ salt: c.salt, kdf: c.kdf, authKey: c.webKey, fluxKeyHash: c.fluxKeyHash });
-/** A new password as the Flux app sends it: the fluxKey as authKey, and the webKey's hash. */
-export const asFlux = (c: Derived) => ({ salt: c.salt, kdf: c.kdf, authKey: c.fluxKey, webKeyHash: c.webKeyHash });
+/** A new password as the Flux app sends it: the fluxKey as authKey, and nothing for athion.me (Flux never sets the web key). */
+export const asFlux = (c: Derived) => ({ salt: c.salt, kdf: c.kdf, authKey: c.fluxKey });
 
 /** The keys a password derives for an account, with the salt Athion's pre-login (`path`) gives for `login`. */
 export async function keysFor(login: string, password: string, path = "/api/auth/prelogin", headers?: Record<string, string>) {

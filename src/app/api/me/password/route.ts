@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { memberEvents } from "@/lib/db/schema";
-import { changePassword, checkKey, findAccountById, readCredentials, stateOf, upgradeLegacy } from "@/lib/auth/accounts";
+import { changePassword, checkKey, findAccountById, needsWebKey, readCredentials, stateOf, upgradeLegacy } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { getCurrentUser } from "@/lib/auth/roles";
 import { fromThisSite } from "@/lib/ide-auth";
@@ -28,6 +28,13 @@ export async function POST(request: Request) {
   const me = await getCurrentUser();
   const account = me ? await findAccountById(me.id) : null;
   if (!account) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  if (needsWebKey(account)) {
+    // A password last set through Flux has no athion.me key yet: signing in again here finishes it.
+    return NextResponse.json(
+      { error: "You changed your password in Flux. Sign out and sign in again here to finish, then change it.", reason: "finish_sign_in" },
+      { status: 409 },
+    );
+  }
 
   const body = await request.json().catch(() => null);
   const creds = readCredentials(body, "web");

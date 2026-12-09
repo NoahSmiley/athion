@@ -105,14 +105,17 @@ export async function checkNewPassword(password: string, owner: PasswordOwner): 
 }
 
 /**
- * Signs in on athion.me: derives the webKey and sends it. "upgrade": the account is from before
- * Athion stopped receiving passwords, and its member must choose a new password (upgradeSignIn).
- * Otherwise signed in, or a PasswordError with the message to show.
+ * Signs in on athion.me: derives the webKey and sends it, with the fluxKey, which Athion uses only
+ * for an account whose password was last set in Flux (it has no athion.me key yet). Answers:
+ * "signed-in"; "upgrade", the account is from before Athion stopped receiving passwords and its
+ * member must choose a new password (upgradeSignIn); "email-sent", the password was set in Flux and
+ * Athion emailed a link to finish here. Otherwise a PasswordError with the message to show.
  */
-export async function signIn(login: string, password: string): Promise<"signed-in" | "upgrade"> {
-  const { webKey } = await keysFor(login, password);
-  const r = await postJson("/api/auth/login", { login, authKey: webKey });
+export async function signIn(login: string, password: string): Promise<"signed-in" | "upgrade" | "email-sent"> {
+  const { webKey, fluxKey } = await keysFor(login, password);
+  const r = await postJson("/api/auth/login", { login, authKey: webKey, fluxKey });
   if (r.status === 409 && r.body?.upgrade) return "upgrade";
+  if (r.status === 202 && r.body?.reason === "email_sent") return "email-sent";
   if (!r.ok) throw new PasswordError(String(r.body?.error ?? "Couldn't sign in."), r.status, r.body);
   return "signed-in";
 }

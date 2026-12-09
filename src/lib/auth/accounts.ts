@@ -46,8 +46,16 @@ const columns = {
   dmVaultEpoch: users.dmVaultEpoch,
 };
 
+/**
+ * An account is keyed once it has a flux verifier. Its web verifier is empty after a password set
+ * through Flux, which can't set athion.me's: the member's next sign-in on athion.me finishes it by
+ * email (needsWebKey, issueWebKeyLink).
+ */
 export const stateOf = (a: Account): "keyed" | "legacy" | "none" =>
-  a.webAuthKeyHash && a.fluxAuthKeyHash ? "keyed" : a.passwordHash ? "legacy" : "none";
+  a.fluxAuthKeyHash ? "keyed" : a.passwordHash ? "legacy" : "none";
+
+/** A keyed account whose web verifier is empty: its password was last set through Flux. */
+export const needsWebKey = (a: Account) => stateOf(a) === "keyed" && !a.webAuthKeyHash;
 
 const verifierOf = (a: Account, audience: Audience) => (audience === "web" ? a.webAuthKeyHash : a.fluxAuthKeyHash);
 const verifierColumn = (audience: Audience) => (audience === "web" ? users.webAuthKeyHash : users.fluxAuthKeyHash);
@@ -106,35 +114,40 @@ export async function checkKey(account: Account | null, key: string, audience: A
 }
 
 /**
- * A new password as one audience sends it: the salt and parameters, its own key (`authKey`) and
- * the other audience's key hash (athion.me's pages send `fluxKeyHash`, Flux sends `webKeyHash`).
- * Held as the two SHA-256 digests the verifiers are made from.
+ * A new password as one audience sends it, held as the SHA-256 digests the verifiers are made
+ * from. athion.me's pages send their webKey (`authKey`) and the fluxKey's hash (`fluxKeyHash`), so
+ * both verifiers are set. Flux sends only its fluxKey: what Flux's server relays can't choose
+ * athion.me's key (it holds members' fluxKeys and the app secret), so the web verifier is left
+ * EMPTY (webDigest null) and the member's next sign-in on athion.me finishes it by email.
  */
-export type Credentials = { salt: string; kdf: Kdf; webDigest: Uint8Array; fluxDigest: Uint8Array };
+export type Credentials = { salt: string; kdf: Kdf; webDigest: Uint8Array | null; fluxDigest: Uint8Array };
 
-/** Credentials from a request body sent by `audience`, or why not. */
+/**
+ * Credentials from a request body sent by `audience`, or why not. For "flux", a `webKeyHash` in
+ * the body is never used (the Flux routes refuse a body that has one before getting here).
+ */
 export function readCredentials(body: unknown, audience: Audience): { ok: true; credentials: Credentials } | { ok: false; error: string } {
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   if (!isSalt(b.salt)) return { ok: false, error: "salt must be 16 bytes in base64url." };
   const kdf = parseKdf(b.kdf);
   if (!kdf || typeof b.kdf !== "object") return { ok: false, error: "kdf must be Argon2id parameters within Athion's floor and ceiling." };
   if (!isAuthKey(b.authKey)) return { ok: false, error: "authKey must be 32 bytes in base64url." };
-  const otherName = audience === "web" ? "fluxKeyHash" : "webKeyHash";
-  const other = readKeyHash(b[otherName]);
-  if (!other) return { ok: false, error: `${otherName} must be 32 bytes in base64url.` };
   const own = digestOfKey(b.authKey);
-  return {
-    ok: true,
-    credentials: { salt: b.salt, kdf, webDigest: audience === "web" ? own : other, fluxDigest: audience === "flux" ? own : other },
-  };
+  if (audience === "flux") return { ok: true, credentials: { salt: b.salt, kdf, webDigest: null, fluxDigest: own } };
+  const fluxDigest = readKeyHash(b.fluxKeyHash);
+  if (!fluxDigest) return { ok: false, error: "fluxKeyHash must be 32 bytes in base64url." };
+  return { ok: true, credentials: { salt: b.salt, kdf, webDigest: own, fluxDigest } };
 }
 
-/** The columns that set a password from credentials: salt, parameters, both verifiers; any bcrypt hash goes. */
+/**
+ * The columns that set a password from credentials: salt, parameters, the flux verifier, and the
+ * web verifier when the credentials came from athion.me (else it is cleared); any bcrypt hash goes.
+ */
 export async function credentialColumns(c: Credentials) {
   return {
     kdfSalt: c.salt,
     kdfParams: kdfJson(c.kdf),
-    webAuthKeyHash: await verifierFromDigest(c.webDigest),
+    webAuthKeyHash: c.webDigest ? await verifierFromDigest(c.webDigest) : null,
     fluxAuthKeyHash: await verifierFromDigest(c.fluxDigest),
     passwordHash: null,
   };
@@ -192,7 +205,7 @@ export async function upgradeLegacy(account: Account, oldPassword: string, c: Cr
   const [done] = await db
     .update(users)
     .set({ ...(await credentialColumns(c)), ...vaultDropColumns(), updatedAt: new Date() })
-    .where(and(eq(users.id, account.id), eq(users.passwordHash, account.passwordHash), isNull(users.webAuthKeyHash)))
+    .where(and(eq(users.id, account.id), eq(users.passwordHash, account.passwordHash), isNull(users.fluxAuthKeyHash)))
     .returning({ id: users.id });
   if (!done) return { ok: false, reason: "invalid" };
   return { ok: true, account: (await findAccountById(account.id))! };

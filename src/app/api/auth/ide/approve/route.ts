@@ -4,10 +4,13 @@ import { db } from "@/lib/db";
 import { ideAuthCodes } from "@/lib/db/schema";
 import { getCurrentUser } from "@/lib/auth/roles";
 import { fromThisSite, isCode } from "@/lib/ide-auth";
+import { checkApproveAttempt, retryAfter } from "@/lib/rate-limit";
 
 /**
  * POST { code }: the signed-in user approves an app's sign-in from the approval page.
  * Re-auth codes are refused here: only the password check (../reauth) completes them.
+ * Each approval makes an app session, so a browser session can make at most 10 an hour per
+ * account, and an address 30 (rate-limit.ts, checkApproveAttempt): 429 `{ reason: "busy" }`.
  */
 export async function POST(request: Request) {
   if (!fromThisSite(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -17,6 +20,14 @@ export async function POST(request: Request) {
 
   const { code } = await request.json().catch(() => ({ code: null }));
   if (!isCode(code)) return NextResponse.json({ error: "Invalid code" }, { status: 400 });
+
+  const limit = checkApproveAttempt(request, user.id);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many sign-ins approved. Try again later.", reason: "busy" },
+      { status: 429, headers: retryAfter(limit.retryAfterMs) },
+    );
+  }
 
   const approved = await db
     .update(ideAuthCodes)

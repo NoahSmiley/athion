@@ -126,12 +126,41 @@ export function recordPasswordFailure(account: string): void {
 }
 
 /**
+ * The /48 an IPv6 address is in ("2001:db8:beef::/48"), or null for anything else (IPv4, an
+ * IPv4-mapped address, or no address): one site usually holds a whole /48, 65,536 /64s, so a
+ * Flux-wide ceiling also counts each /48, which gets at most a tenth of it.
+ */
+export function network48(address: string | null): string | null {
+  if (address === null) return null;
+  const bucket = addressBucket(address);
+  if (!bucket.endsWith("::/64")) return null;
+  return `${bucket.split(":").slice(0, 3).join(":")}::/48`;
+}
+
+/**
+ * One request against a Flux-wide ceiling of `max` a minute, from `clientAddress`: first against
+ * its /48's tenth (IPv6 only), then, if that let it through, against the ceiling itself, so a
+ * refused request never counts toward what everyone else shares.
+ */
+function appCeiling(key: string, max: number, clientAddress: string | null): Limit {
+  const net = network48(clientAddress);
+  if (net !== null) {
+    const share = checkRateLimit(`${key}:48:${net}`, Math.floor(max / 10), 60_000);
+    if (!share.ok) return limitOf(share);
+  }
+  return limitOf(checkRateLimit(key, max, 60_000));
+}
+
+/**
  * Password checks an app's own server may make a minute, for all its members together: a ceiling
  * on what a leaked app secret (which can claim any member address) can try across accounts. Only
- * requests their address bucket let through count. 600, ten a second, is far beyond what signing
- * in and confirming key changes take.
+ * requests their address (and /48) let through count. 600, ten a second, is far beyond what
+ * signing in and confirming key changes take.
  */
 export const APP_PASSWORD_CHECKS_PER_MINUTE = 600;
+
+/** Wrong keys an account takes every 15 minutes through an app, from every session and sign-in together. */
+export const OVERALL_FAILURES = 100;
 
 /**
  * Every request from an app's server (Flux's /api/auth/flux routes) comes from that server's
@@ -140,27 +169,46 @@ export const APP_PASSWORD_CHECKS_PER_MINUTE = 600;
  */
 const appAddressKey = (app: string, clientAddress: string | null) => `${app}:${clientAddress === null ? "(none)" : addressBucket(clientAddress)}`;
 
-const appFailures = (app: string, email: string, session: string | null) =>
-  session === null ? `app-login:fail:${app}:${email}` : `app-login:fail:${app}:${email}:session:${session}`;
+/**
+ * The failure buckets a check through an app counts in, with their sizes:
+ * - a sign-in (no session): the account's, 25;
+ * - a signed-in session's check (confirm, vault, vault-replace, password): the (account, session)
+ *   pair's, 10, and unless the app says the session's computer is `sealed` in the account's latest
+ *   key backup, the account's too (25, shared with sign-in), since sessions anyone signed in can
+ *   mint would otherwise each bring 10 of their own;
+ * - always, the account's overall cap, 100, which bounds an app that invents sessions or calls
+ *   every one sealed.
+ */
+function appFailureBuckets(app: string, email: string, session: string | null, sealed: boolean): [string, number][] {
+  const buckets: [string, number][] = [];
+  if (session !== null) buckets.push([`app-login:fail:${app}:${email}:session:${session}`, SESSION_FAILURES]);
+  if (session === null || !sealed) buckets.push([`app-login:fail:${app}:${email}`, ACCOUNT_FAILURES]);
+  buckets.push([`app-login:fail-all:${app}:${email}`, OVERALL_FAILURES]);
+  return buckets;
+}
 
 /**
  * A password check through an app's server: against the member address (10 every 15 minutes),
- * then the app's ceiling, then refused while the failure bucket is full: the account's for a
- * sign-in (no session), the (account, session) pair's for a signed-in session's check. Buckets of
- * the app's own: hammering athion.me's sign-in can't lock a member out of the app, nor the reverse.
- * Counts no failure: recordAppPasswordFailure does, for a wrong key.
+ * then the app's ceiling (and its /48 share), then refused while any failure bucket it counts in is
+ * full (appFailureBuckets). Buckets of the app's own: hammering athion.me's sign-in can't lock a
+ * member out of the app, nor the reverse. Counts no failure: recordAppPasswordFailure does, for a
+ * wrong key.
  */
-export function checkAppPasswordAttempt(app: string, email: string, clientAddress: string | null, session: string | null = null): Limit {
+export function checkAppPasswordAttempt(app: string, email: string, clientAddress: string | null, session: string | null = null, sealed = false): Limit {
   const address = checkRateLimit(`app-login:ip:${appAddressKey(app, clientAddress)}`, PER_ADDRESS, PASSWORD_WINDOW_MS);
   if (!address.ok) return limitOf(address);
-  const ceiling = checkRateLimit(`app-login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, 60_000);
-  if (!ceiling.ok) return limitOf(ceiling);
-  return refusedWhileFull(appFailures(app, email, session), session === null ? ACCOUNT_FAILURES : SESSION_FAILURES);
+  const ceiling = appCeiling(`app-login:app:${app}`, APP_PASSWORD_CHECKS_PER_MINUTE, clientAddress);
+  if (!ceiling.ok) return ceiling;
+  for (const [key, max] of appFailureBuckets(app, email, session, sealed)) {
+    const full = refusedWhileFull(key, max);
+    if (!full.ok) return full;
+  }
+  return OK;
 }
 
-/** A wrong key through an app's server: one failure for the account, or for the (account, session) pair. */
-export function recordAppPasswordFailure(app: string, email: string, session: string | null = null): void {
-  countRateLimit(appFailures(app, email, session), PASSWORD_WINDOW_MS);
+/** A wrong key through an app's server: one failure in each bucket the check counted in. */
+export function recordAppPasswordFailure(app: string, email: string, session: string | null = null, sealed = false): void {
+  for (const [key] of appFailureBuckets(app, email, session, sealed)) countRateLimit(key, PASSWORD_WINDOW_MS);
 }
 
 /** Pre-logins an app's server may ask a minute: a lookup or an HMAC each, so sized for many addresses at once. */
@@ -169,34 +217,56 @@ export const APP_PRELOGINS_PER_MINUTE = 6000;
 /**
  * Pre-logins (the salt before a password check): 30 per address every 10 minutes. Through an
  * app's server, per member address as the app names it, then APP_PRELOGINS_PER_MINUTE for the app
- * as a whole, counting only what the address let through.
+ * as a whole (and a tenth of it per /48), counting only what the address let through.
  */
 export function checkPreloginAttempt(request: Request, app?: { name: string; clientAddress: string | null }): Limit {
   if (!app) return limitOf(checkRateLimit(`prelogin:ip:${clientIp(request)}`, 30, 10 * 60 * 1000));
   const address = checkRateLimit(`prelogin:ip:${appAddressKey(app.name, app.clientAddress)}`, 30, 10 * 60 * 1000);
   if (!address.ok) return limitOf(address);
-  return limitOf(checkRateLimit(`prelogin:app:${app.name}`, APP_PRELOGINS_PER_MINUTE, 60_000));
+  return appCeiling(`prelogin:app:${app.name}`, APP_PRELOGINS_PER_MINUTE, app.clientAddress);
 }
 
 /**
  * Vault-status asks through an app's server (no password checked: whether a member's vault was
  * dropped). An app asks on every start, reconnect and every 10 minutes, so the counts are generous:
  * 120 per member address and 120 per account every 15 minutes, then 600 a minute for the app as a
- * whole, kept apart from the password checks' so a burst of reconnects can't hold up signing in.
+ * whole (a tenth of it per /48), kept apart from the password checks' so a burst of reconnects
+ * can't hold up signing in.
  */
 export function checkAppStatusAttempt(app: string, email: string, clientAddress: string | null): Limit {
   const address = checkRateLimit(`app-status:ip:${appAddressKey(app, clientAddress)}`, 120, PASSWORD_WINDOW_MS);
   if (!address.ok) return limitOf(address);
   const account = checkRateLimit(`app-status:account:${app}:${email}`, 120, PASSWORD_WINDOW_MS);
   if (!account.ok) return limitOf(account);
-  return limitOf(checkRateLimit(`app-status:app:${app}`, 600, 60_000));
+  return appCeiling(`app-status:app:${app}`, 600, clientAddress);
 }
 
-/** First passwords chosen through an app's server: 10 per member address every 10 minutes, then 120 a minute for the app. */
+/** First passwords chosen through an app's server: 10 per member address every 10 minutes, then 120 a minute for the app (12 per /48). */
 export function checkAppFirstPasswordAttempt(app: string, clientAddress: string | null): Limit {
   const address = checkRateLimit(`first-password:ip:${appAddressKey(app, clientAddress)}`, 10, 10 * 60 * 1000);
   if (!address.ok) return limitOf(address);
-  return limitOf(checkRateLimit(`first-password:app:${app}`, 120, 60_000));
+  return appCeiling(`first-password:app:${app}`, 120, clientAddress);
+}
+
+/**
+ * A signed-in browser approving an app's sign-in code (ide/approve): 10 per account and 30 per
+ * address every hour. Each approval mints an app session, so this bounds how many a stolen
+ * browser session can make.
+ */
+export function checkApproveAttempt(request: Request, account: string): Limit {
+  const address = checkRateLimit(`ide-approve:ip:${clientIp(request)}`, 30, 60 * 60 * 1000);
+  if (!address.ok) return limitOf(address);
+  return limitOf(checkRateLimit(`ide-approve:account:${account}`, 10, 60 * 60 * 1000));
+}
+
+/**
+ * The emailed link that finishes signing in on athion.me after a password set in Flux: as resets
+ * are, 10 per address and 3 per account every hour.
+ */
+export function checkWebKeyEmailAttempt(request: Request, account: string): Limit {
+  const address = checkRateLimit(`web-key-email:ip:${clientIp(request)}`, 10, 60 * 60 * 1000);
+  if (!address.ok) return limitOf(address);
+  return limitOf(checkRateLimit(`web-key-email:account:${account}`, 3, 60 * 60 * 1000));
 }
 
 /** The Retry-After header for a refusal that lasts `retryAfterMs`. */

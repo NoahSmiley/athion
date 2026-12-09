@@ -60,7 +60,9 @@ export type FluxCaller = {
 /**
  * Who a key-checking request is about, and whether it may check a key now (rate-limit.ts,
  * checkAppPasswordAttempt): `field` is "login" (an email or a username, at sign-in, where there is
- * no session) or "email" (with the asking Flux `session`, which is required then).
+ * no session) or "email" (with the asking Flux `session`, which is required then, and `sealed`,
+ * optional: true only when that session's computer is sealed in the account's latest key backup;
+ * an unsealed session's wrong keys also count against the account's shared failures).
  */
 export async function callerFor(
   body: Record<string, unknown>,
@@ -71,17 +73,20 @@ export async function callerFor(
     return { ok: false, response: refusals.bad(field === "email" ? "email must be an email address." : "login must be an email or a username.") };
   }
   let session: string | null = null;
+  let sealed = false;
   if (field === "email") {
     if (typeof body.session !== "string" || !SESSION_RE.test(body.session)) {
       return { ok: false, response: refusals.bad("session must be the Flux session's id: 43 characters of base64url.") };
     }
     session = body.session;
+    if (body.sealed !== undefined && typeof body.sealed !== "boolean") return { ok: false, response: refusals.bad("sealed must be true or false.") };
+    sealed = body.sealed === true;
   }
   const address = readClientAddress(body);
   if (!address.ok) return address;
   const account = await findAccount(login);
   const bucket = account?.email ?? login;
-  const limit = checkAppPasswordAttempt("flux", bucket, address.value, session);
+  const limit = checkAppPasswordAttempt("flux", bucket, address.value, session, sealed);
   if (!limit.ok) return { ok: false, response: refusals.busy(limit.retryAfterMs) };
   return {
     ok: true,
@@ -89,11 +94,16 @@ export async function callerFor(
       account,
       check: async (key) => {
         const checked = await checkKey(account, key, "flux");
-        if (!checked.ok && checked.reason === "invalid") recordAppPasswordFailure("flux", bucket, session);
+        if (!checked.ok && checked.reason === "invalid") recordAppPasswordFailure("flux", bucket, session, sealed);
         return checked;
       },
     },
   };
+}
+
+/** 400 for a body that carries `webKeyHash`: a password set through Flux never sets athion.me's key. */
+export function refusesWebKeyHash(body: Record<string, unknown> | null) {
+  return body && "webKeyHash" in body ? refusals.bad("webKeyHash isn't taken: a password set through Flux leaves athion.me's key to athion.me.") : null;
 }
 
 /** The answer to a key that didn't check out: 409 upgrade, or 401 invalid. */

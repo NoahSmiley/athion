@@ -6,14 +6,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ACCOUNT_FAILURES,
   APP_PASSWORD_CHECKS_PER_MINUTE,
   APP_PRELOGINS_PER_MINUTE,
+  OVERALL_FAILURES,
   addressBucket,
+  checkAppFirstPasswordAttempt,
   checkAppPasswordAttempt,
   checkAppStatusAttempt,
+  checkApproveAttempt,
   checkPasswordAttempt,
   checkPreloginAttempt,
+  checkWebKeyEmailAttempt,
   clientIp,
+  network48,
   recordAppPasswordFailure,
   recordPasswordFailure,
 } from "./rate-limit";
@@ -77,16 +83,83 @@ test("Flux: one session's wrong keys hold off only that session; another session
   assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, true, "and sign-in still works");
 });
 
-test("Flux: sign-in failures (no session) fill the account's bucket at 25, and don't hold off a session's confirm", () => {
+test("Flux: sign-in failures (no session) fill the account's bucket at 25: unsealed sessions share it, sealed ones don't", () => {
   const email = `${unique("member")}@example.test`;
   for (let i = 0; i < 25; i++) {
     assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, true);
     recordAppPasswordFailure("flux", email);
   }
   assert.equal(checkAppPasswordAttempt("flux", email, unique("ip")).ok, false);
-  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "x".repeat(43)).ok, true, "a signed-in session's confirm");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "x".repeat(43)).ok, false, "a session whose computer isn't sealed shares the account's failures");
+  assert.equal(checkAppPasswordAttempt("flux", email, unique("ip"), "x".repeat(43), true).ok, true, "a sealed computer's session has its own");
   // athion.me counts apart from Flux.
   assert.equal(checkPasswordAttempt(from(unique("ip")), email).ok, true);
+});
+
+test("Flux: unsealed sessions minted for one account share 25 failures; sealed ones get 10 each, up to 100 for the account", () => {
+  const email = `${unique("member")}@example.test`;
+  let accepted = 0;
+  for (let s = 0; s < 10; s++) {
+    const session = unique("minted").padEnd(43, "m");
+    for (let i = 0; i < 10; i++) {
+      if (!checkAppPasswordAttempt("flux", email, unique("ip"), session).ok) continue;
+      recordAppPasswordFailure("flux", email, session);
+      accepted++;
+    }
+  }
+  assert.equal(accepted, ACCOUNT_FAILURES, "unsealed: the account's 25, however many sessions");
+
+  const other = `${unique("member")}@example.test`;
+  let sealedAccepted = 0;
+  for (let s = 0; s < 15; s++) {
+    const session = unique("sealed").padEnd(43, "s");
+    for (let i = 0; i < 12; i++) {
+      if (!checkAppPasswordAttempt("flux", other, unique("ip"), session, true).ok) continue;
+      recordAppPasswordFailure("flux", other, session, true);
+      sealedAccepted++;
+    }
+  }
+  assert.equal(sealedAccepted, OVERALL_FAILURES, "sealed: 10 per session, but never past the account's 100");
+  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip"), unique("fresh").padEnd(43, "f"), true).ok, false, "a fresh sealed session waits too");
+  assert.equal(checkAppPasswordAttempt("flux", other, unique("ip")).ok, false, "and sign-in");
+});
+
+test("every Flux-wide ceiling gives one IPv6 /48 at most a tenth of itself; another /48 and IPv4 go on", () => {
+  const req = new Request("https://athion.me/api/auth/flux/prelogin", { method: "POST" });
+  const net = (n: number) => `2001:db8:${(0x9000 + n).toString(16)}`;
+  const run = (n: number, i: number) => `${net(n)}:${i.toString(16)}::1`;
+  const cases: [string, (address: string) => boolean, number][] = [
+    ["password checks", (a) => checkAppPasswordAttempt(unique("ceil-app"), `${unique("m")}@example.test`, a).ok, APP_PASSWORD_CHECKS_PER_MINUTE],
+    ["prelogin", (a) => checkPreloginAttempt(req, { name: "flux-48", clientAddress: a }).ok, APP_PRELOGINS_PER_MINUTE],
+    ["vault-status", (a) => checkAppStatusAttempt("flux-48", `${unique("m")}@example.test`, a).ok, 600],
+    ["first-password", (a) => checkAppFirstPasswordAttempt("flux-48", a).ok, 120],
+  ];
+  for (const [[name, ask, ceiling], n] of cases.map((c, i) => [c, i] as const)) {
+    // A fresh app name per password-check ask would hide the ceiling; this one uses a fixed name.
+    const fixed = name === "password checks" ? (a: string) => checkAppPasswordAttempt("flux-48", `${unique("m")}@example.test`, a).ok : ask;
+    let passed = 0;
+    for (let i = 0; i < ceiling / 10 + 50; i++) if (fixed(run(n, i))) passed++;
+    assert.equal(passed, ceiling / 10, `${name}: one /48 gets a tenth`);
+    assert.equal(fixed(run(n + 100, 0)), true, `${name}: another /48`);
+    assert.equal(fixed(`198.51.${n}.${unique("v4").length}`), true, `${name}: IPv4 counts as before`);
+  }
+  assert.equal(network48("2001:db8:beef:1::7"), "2001:db8:beef::/48");
+  assert.equal(network48("192.0.2.7"), null);
+  assert.equal(network48("::ffff:192.0.2.7"), null);
+});
+
+test("ide/approve: 10 a hour per account and 30 per address", () => {
+  const address = unique("ip");
+  for (let i = 0; i < 10; i++) assert.equal(checkApproveAttempt(from(address), "acct-a").ok, true);
+  assert.equal(checkApproveAttempt(from(unique("ip")), "acct-a").ok, false, "the account's 10");
+  for (let i = 0; i < 20; i++) assert.equal(checkApproveAttempt(from(address), unique("acct")).ok, true);
+  assert.equal(checkApproveAttempt(from(address), unique("acct")).ok, false, "the address's 30");
+});
+
+test("the finish-signing-in email: 3 an hour per account, 10 per address, as resets", () => {
+  const account = unique("acct");
+  for (let i = 0; i < 3; i++) assert.equal(checkWebKeyEmailAttempt(from(unique("ip")), account).ok, true);
+  assert.equal(checkWebKeyEmailAttempt(from(unique("ip")), account).ok, false);
 });
 
 // The ceilings are per app: these use an app of their own, so the tests above don't share them.

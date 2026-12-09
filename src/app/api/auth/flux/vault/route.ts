@@ -3,7 +3,7 @@ import { isAuthKey, isDmVault } from "@/lib/auth/kdf";
 import { bodyOf, callerFor, json, keyRefusal, refusals, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, authKey, dmVault, epoch, session, clientAddress? } from Flux's server: stores the
+ * POST { email, authKey, dmVault, epoch, session, sealed?, clientAddress? } from Flux's server: stores the
  * account's DM vault where there is none, the first time a computer sets up DM keys (or the first
  * time after the vault was dropped). It only ever creates one; a key change replaces one with
  * ../vault-replace.

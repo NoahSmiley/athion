@@ -3,7 +3,7 @@ import { isAuthKey } from "@/lib/auth/kdf";
 import { bodyOf, callerFor, json, keyRefusal, refusals, withoutFluxSecret } from "../shared";
 
 /**
- * POST { email, authKey, session, clientAddress? } from Flux's server: "confirm it's you" before a
+ * POST { email, authKey, session, sealed?, clientAddress? } from Flux's server: "confirm it's you" before a
  * key change, and how a computer already signed in gets the vault. `authKey` is the fluxKey;
  * `session` the asking Flux session's id. 200 `{ vault: { dmVault, epoch } }`; 401
  * `{ reason: "invalid" }`; 409 `{ reason: "upgrade" }`; 400; 429 `{ reason: "busy" }`. A wrong key

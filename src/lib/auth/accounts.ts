@@ -5,13 +5,21 @@ import { verifyPassword } from "./password";
 import { burnKeyCheck, digestOfKey, fakeSalt, normalizeLogin, verifierFromDigest, verifyKey } from "./auth-key";
 import { ISSUED_KDF, isAuthKey, isSalt, kdfJson, parseKdf, readKeyHash, type Kdf } from "./kdf";
 
+/**
+ * A bcrypt hash at the cost every account from before has (12), of a random value nobody kept: what
+ * checking an old password costs where there is no hash to check it against (burnPasswordCheck).
+ */
+const NO_HASH = "$2b$12$0laCLkfGIDxHUOcxFr1M3ewGmtQ3F0QT98I9ft8l1bdHJkzUaK1ae";
+
 // Accounts as the password design sees them (docs/PASSWORD_VAULT.md). An account is in one of
 // three states:
 // - "keyed": salt, parameters and two verifiers, one per audience: athion.me's pages present the
 //   webKey, the Flux app (through Flux's server) the fluxKey. Each audience's routes check only
 //   its own verifier.
-// - "legacy": a bcrypt password_hash from before. Its one-time upgrade on athion.me checks the old
-//   password and sets a new one; until then nothing signs it in.
+// - "legacy": a bcrypt password_hash from before. Its member's next sign-in moves it over, in Flux
+//   or on athion.me, with the SAME password: the password goes to Athion this one last time, to be
+//   checked against the bcrypt hash, with the keys the app or page derived from it (upgradeLegacy).
+//   Until then no key signs it in.
 // - "none": no password at all (the owner added it and its member hasn't chosen one).
 
 export type Audience = "web" | "flux";
@@ -101,8 +109,9 @@ export type KeyCheck = { ok: true; account: Account } | { ok: false; reason: "in
 
 /**
  * Checks a key against one audience's verifier (null account: none by that login). A legacy
- * account answers "upgrade" (only the upgrade on athion.me moves it over). No account, an account
- * without a password, and a wrong key all answer "invalid", after the same scrypt's worth of time.
+ * account answers "upgrade": its sign-in, in Flux or on athion.me, then moves it over with the same
+ * password (upgradeLegacy). No account, an account without a password, and a wrong key all answer
+ * "invalid", after the same scrypt's worth of time.
  */
 export async function checkKey(account: Account | null, key: string, audience: Audience): Promise<KeyCheck> {
   if (account && stateOf(account) === "legacy") return { ok: false, reason: "upgrade" };
@@ -137,6 +146,35 @@ export function readCredentials(body: unknown, audience: Audience): { ok: true; 
   const fluxDigest = readKeyHash(b.fluxKeyHash);
   if (!fluxDigest) return { ok: false, error: "fluxKeyHash must be 32 bytes in base64url." };
   return { ok: true, credentials: { salt: b.salt, kdf, webDigest: own, fluxDigest } };
+}
+
+/** The longest password taken for the upgrade's bcrypt check (bcrypt itself reads only its first 72 bytes). */
+const MAX_OLD_PASSWORD = 1024;
+
+/** The password an account from before sends for its upgrade, as typed (never trimmed), or null if it isn't one. */
+export function readOldPassword(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_OLD_PASSWORD ? value : null;
+}
+
+/**
+ * The credentials Flux's server relays for an account from before (POST /api/auth/flux/upgrade):
+ * the salt, the parameters, the fluxKey (`authKey`) and athion.me's key's hash (`webKeyHash`), all
+ * derived by the app from the same password the request carries. Unlike any other password set
+ * through Flux, this one sets the web verifier too: the request proves the password itself (bcrypt
+ * checks it), which is all athion.me's own sign-in would ask for, so nothing is chosen for
+ * athion.me that the password's holder couldn't choose there.
+ */
+export function readFluxUpgradeCredentials(body: Record<string, unknown>): { ok: true; credentials: Credentials } | { ok: false; error: string } {
+  const read = readCredentials(body, "flux");
+  if (!read.ok) return read;
+  const webDigest = readKeyHash(body.webKeyHash);
+  if (!webDigest) return { ok: false, error: "webKeyHash must be 32 bytes in base64url." };
+  return { ok: true, credentials: { ...read.credentials, webDigest } };
+}
+
+/** One bcrypt check's worth of time, for an upgrade with no hash to check the password against. */
+export async function burnPasswordCheck(): Promise<void> {
+  await verifyPassword("", NO_HASH);
 }
 
 /**
@@ -202,13 +240,21 @@ export async function changePassword(account: Account, c: Credentials, audience:
 export type Upgrade = { ok: true; account: Account } | { ok: false; reason: "invalid" };
 
 /**
- * The one-time upgrade of an account from before, on athion.me: bcrypt checks the old password,
- * and the account takes the NEW password the page derived (salt, parameters, webKey, fluxKeyHash):
- * both verifiers from the new keys only, the vault dropped (there is none yet) and the epoch up by
- * one, the bcrypt hash gone. Athion sees the old password this once and never the new one.
+ * The one-time upgrade of an account from before: bcrypt checks the password it had, and the
+ * account takes the keys derived for it with a fresh salt and the issued parameters, both verifiers
+ * set (credentials without a web digest are refused: the account would have no way in on
+ * athion.me). At sign-in (athion.me's page, or Flux through its server) those keys are the SAME
+ * password's: the member types what they always have and nothing else changes for them. In
+ * Settings (POST /api/me/password) they are a new password's. Either way the vault is dropped
+ * (there is none yet), the epoch goes up by one, every athion.me session made before ends, and the
+ * bcrypt hash is gone. That request is the last time the password reaches Athion, as it did at
+ * every sign-in before; afterwards only its keys do.
  */
 export async function upgradeLegacy(account: Account, oldPassword: string, c: Credentials): Promise<Upgrade> {
-  if (stateOf(account) !== "legacy" || !account.passwordHash) return { ok: false, reason: "invalid" };
+  if (stateOf(account) !== "legacy" || !account.passwordHash || !c.webDigest) {
+    await burnPasswordCheck();
+    return { ok: false, reason: "invalid" };
+  }
   if (!(await verifyPassword(oldPassword, account.passwordHash))) return { ok: false, reason: "invalid" };
   const [done] = await db
     .update(users)

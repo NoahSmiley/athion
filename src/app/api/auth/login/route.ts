@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { checkKey, findAccount, needsWebKey, readCredentials, readLogin, stateOf, upgradeLegacy, type Account } from "@/lib/auth/accounts";
+import { db } from "@/lib/db";
+import { memberEvents } from "@/lib/db/schema";
+import { checkKey, findAccount, needsWebKey, readCredentials, readLogin, readOldPassword, stateOf, upgradeLegacy, type Account } from "@/lib/auth/accounts";
 import { isAuthKey } from "@/lib/auth/kdf";
 import { startSession } from "@/lib/auth/session";
 import { issueWebKeyLink } from "@/lib/auth/web-key";
@@ -15,13 +17,15 @@ const INVALID = "Invalid email or password";
  * checked against the account's web verifier only (a fluxKey never signs in here). Athion never
  * receives the password, with one exception:
  *
- * An account from before (a bcrypt hash) answers 409 `{ upgrade: true }`. The page then shows one
- * screen: the old password, and a new one twice, checked against the password rules and required
- * to differ from the old. It derives the NEW password's keys with a fresh salt and sends
- * `{ login, password: <old>, salt, kdf, authKey: <new webKey>, fluxKeyHash: <new> }`: Athion checks
- * the old password against bcrypt, keeps verifiers of the new keys only, drops the vault (there is
- * none yet; the epoch goes up by one) and forgets the bcrypt hash (lib/auth/accounts.ts,
- * upgradeLegacy).
+ * An account from before (a bcrypt hash) answers 409 `{ upgrade: true }`. The page then, with
+ * nothing shown, derives keys from the SAME password with a fresh salt and the issued parameters
+ * and sends `{ login, password, salt, kdf, authKey: <its webKey>, fluxKeyHash: <its fluxKey's
+ * hash> }`. That is the one time the password itself reaches Athion again, as it did at every
+ * sign-in before the upgrade: Athion checks it against bcrypt, keeps verifiers of the keys only,
+ * drops the vault (there is none yet; the epoch goes up by one), ends the account's other athion.me
+ * sessions and forgets the bcrypt hash (lib/auth/accounts.ts, upgradeLegacy). The member signs in
+ * with the password they always had, here and in Flux, which does the same for an account whose
+ * first sign-in is there (../flux/upgrade).
  *
  * An account whose password was last set through Flux has no web verifier (Flux can't set
  * athion.me's key). The page always sends the password's fluxKey too, `{ login, authKey, fluxKey }`,
@@ -54,17 +58,19 @@ export async function POST(request: Request) {
 
   let user: Account;
   if (account && stateOf(account) === "legacy") {
-    if (typeof password !== "string" || !password) {
-      return NextResponse.json({ error: "Choose a new password to go on.", upgrade: true }, { status: 409 });
+    const oldPassword = readOldPassword(password);
+    if (!oldPassword) {
+      return NextResponse.json({ error: "Athion is moving your account to its new sign-in.", upgrade: true }, { status: 409 });
     }
     const creds = readCredentials(body, "web");
     if (!creds.ok) return NextResponse.json({ error: "Reload the page and try again.", detail: creds.error }, { status: 400 });
-    const upgraded = await upgradeLegacy(account, password, creds.credentials);
+    const upgraded = await upgradeLegacy(account, oldPassword, creds.credentials);
     if (!upgraded.ok) {
       recordPasswordFailure(bucket);
-      return NextResponse.json({ error: "That isn't your current password." }, { status: 401 });
+      return NextResponse.json({ error: INVALID }, { status: 401 });
     }
     user = upgraded.account;
+    await db.insert(memberEvents).values({ userId: user.id, actorId: user.id, kind: "upgraded", detail: "web" });
   } else if (account && needsWebKey(account)) {
     // The password was last set through Flux, which can't set athion.me's key: the fluxKey proves
     // the password here, and an emailed link (which Flux's server can't open) finishes it.

@@ -1,6 +1,6 @@
 # Athion operations
 
-Updated: 2026-12-08
+Updated: 2026-12-11
 
 ## Scope
 
@@ -110,8 +110,8 @@ are unchanged on the wire; the pages those links open now derive the password in
    - `curl -sI https://athion.me/login` and `curl -sI https://athion.me/privacy` both show a
      `content-security-policy` with a nonce and `'wasm-unsafe-eval'` (every page has it), and
      `/rack` still draws its 3D rack;
-   - signing in on athion.me with the founder account asks for a new password once (the upgrade),
-     then signs in: `select password_hash is null, web_auth_key_hash is not null,
+   - signing in on athion.me with the founder account moves it over with the same password (the
+     upgrade; since 2026-12-11 no new password is asked for), then signs in: `select password_hash is null, web_auth_key_hash is not null,
      flux_auth_key_hash is not null, dm_vault_epoch, session_generation from users where role =
      'founder'` gives `t, t, t, 1, 1`, and a browser that was signed in as the founder before the
      upgrade is sent to sign in on its next page;
@@ -126,12 +126,31 @@ are unchanged on the wire; the pages those links open now derive the password in
 7. Then deploy Flux's server and app.
 
 What members see: website sessions already signed in keep working until that account's password
-next changes (the upgrade included, which ends its other sessions). Each account upgrades the
-next time its member signs in on athion.me (or changes their password in Settings): one screen
-asks for the current password and a new one twice; the current one goes to Athion this last time
-to be checked against the bcrypt hash, and Athion keeps only verifiers of the new password's keys.
-Confirming an app's request on athion.me sends such a member to sign in first. Until a member
-upgrades, Flux's new sign-in answers "sign in once on athion.me".
+next changes (the upgrade included, which ends its other sessions). Since 2026-12-11 each account
+upgrades the next time its member signs in, on athion.me or in Flux 0.8.5 or later, with the
+password they already have and nothing else to do (`docs/PASSWORD_VAULT.md`, section 3c): the
+password goes to Athion this last time (from Flux, relayed by Flux's server) to be checked
+against the bcrypt hash, and Athion keeps only verifiers of keys derived from it, athion.me's and
+Flux's both. Changing the password in Settings also upgrades. Confirming an app's request on
+athion.me, and Flux apps 0.8.0 to 0.8.4, send such a member to sign in on athion.me first; `/login`
+shows its sign-in even to a member already signed in on such an account, and signing in there
+does it.
+
+## Deploying the same-password upgrade (2026-12-11)
+
+No migration and no new environment. Athion goes first: Flux's server 0.8.5 relays the upgrade to
+`/api/auth/flux/upgrade`, which only this release has; Flux servers and apps from before are
+unaffected (their sign-in still answers 409 `upgrade` for such accounts). Deploy as usual (build,
+restart, the checks above), then:
+
+- `curl -s -X POST https://athion.me/api/auth/flux/upgrade -H "Authorization: Bearer $IDE_APP_SECRET_FLUX" -H 'content-type: application/json' -d '{"login":"nobody@example.com"}'`
+  answers 400 `bad_request` (no password), and the same without the header 401 `app_secret`;
+- the accounts still from before: `select email from users where password_hash is not null and
+  flux_auth_key_hash is null`. Each disappears from that list as its member signs in.
+
+Rolling back: the previous release has no `/api/auth/flux/upgrade` (Flux's server then answers
+the app 502 and the app says to try again) and asks for a new password on athion.me's upgrade.
+Accounts already upgraded stay upgraded, with the password they had.
 
 A member who sets their password in Flux next signs in on athion.me with one extra step: Athion
 emails them a link, and they type the password once more on its page (athion.me's key is never

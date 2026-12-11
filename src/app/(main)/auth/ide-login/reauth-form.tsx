@@ -114,7 +114,8 @@ export function ReauthForm({ code, appName, account }: { code: string; appName: 
         return;
       case "finish_sign_in":
       case "upgrade":
-        // An account from before: its member chooses a new password at sign-in first, then comes back here.
+        // An account from before: its member signs in once more, with the same password, which
+        // moves it over (the sign-in shows even while signed in), then comes back here.
         window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         return;
       case "wrong_password":

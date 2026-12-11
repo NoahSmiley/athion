@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SendArrow } from "@/components/oai/icons";
-import { PasswordError, checkNewPassword, newPasswordKeys, postJson, preloadPasswordRules, signIn as signInWith, upgradeSignIn } from "@/components/password/client";
+import { PasswordError, checkNewPassword, newPasswordKeys, postJson, preloadPasswordRules, signIn as signInWith } from "@/components/password/client";
 import { DROPS_VAULT, RISKS_SHORT } from "@/components/password/risks";
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-rules";
 import { platformOf, type Platform } from "@/lib/platform";
@@ -17,9 +17,12 @@ import { platformOf, type Platform } from "@/lib/platform";
 //
 // Passwords never leave the page: it derives an authKey from them and sends that
 // (components/password/client.ts). A new one is checked against the password
-// rules first, and the page says plainly what choosing it means.
+// rules first, and the page says plainly what choosing it means. The one
+// exception is an account from before Athion stopped receiving passwords: its
+// sign-in sends the password once more and moves it over, with the same password
+// and nothing more to do.
 
-export type DoorMode = "code" | "join" | "claim" | "signin" | "upgrade" | "welcome";
+export type DoorMode = "code" | "join" | "claim" | "signin" | "welcome";
 
 type Invite = { code: string; from: string | null; expiresAt: string };
 type Claim = { code: string; name: string | null; email: string; username: string | null; replaces: boolean };
@@ -79,9 +82,6 @@ export function Door({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // The new password, twice, on the one-time upgrade screen.
-  const [fresh, setFresh] = useState("");
-  const [freshAgain, setFreshAgain] = useState("");
   const [error, setError] = useState("");
   // Not an error: what happened, shown where the error would be (the emailed link, on sign-in).
   const [notice, setNotice] = useState("");
@@ -153,7 +153,7 @@ export function Door({
   }, []);
 
   useEffect(() => {
-    if (mode === "join" || mode === "claim" || mode === "signin" || mode === "upgrade") firstRef.current?.focus({ preventScroll: true });
+    if (mode === "join" || mode === "claim" || mode === "signin") firstRef.current?.focus({ preventScroll: true });
     setError("");
     setNotice("");
   }, [mode]);
@@ -216,14 +216,8 @@ export function Door({
     setError("");
     setNotice("");
     try {
+      // An account from before is moved over on the way, with this same password.
       const result = await signInWith(email, password);
-      if (result === "upgrade") {
-        // An account from before: one screen to choose a new password, the old one kept as typed.
-        setBusy(false);
-        setMode("upgrade");
-        preloadPasswordRules();
-        return;
-      }
       if (result === "email-sent") {
         // The password was set in Flux, which can't set athion.me's key: an emailed link finishes it.
         setBusy(false);
@@ -231,23 +225,6 @@ export function Door({
         setNotice(EMAIL_SENT);
         return;
       }
-      enter();
-    } catch (err) {
-      fail(messageOf(err));
-    }
-  };
-
-  const upgrade = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (fresh !== freshAgain) return fail("The new passwords don't match.");
-    if (fresh.normalize("NFKC") === password.normalize("NFKC")) return fail("Choose a password you haven't used here before.");
-    setBusy(true);
-    setError("");
-    try {
-      const owner = email.includes("@") ? { email: email.trim() } : { username: email.trim() };
-      const rules = await checkNewPassword(fresh, owner);
-      if (!rules.ok) return fail(rules.message);
-      await upgradeSignIn(email, password, fresh);
       enter();
     } catch (err) {
       fail(messageOf(err));
@@ -433,47 +410,6 @@ export function Door({
                 I have an invitation
               </button>
             </p>
-          </form>
-        </>
-      )}
-
-      {mode === "upgrade" && (
-        <>
-          <h1 className="door-title door-title-sm">Choose a new password.</h1>
-          <p className="door-lede">
-            Athion no longer receives passwords: this page turns yours into keys before anything is sent. Your current
-            password is checked one last time; the new one never leaves this page.
-          </p>
-          <form className="door-form" onSubmit={upgrade}>
-            <input type="text" autoComplete="username" value={email} readOnly hidden />
-            <label>
-              <span>Current password</span>
-              <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-            </label>
-            <label>
-              <span>New password</span>
-              <input
-                ref={firstRef}
-                type="password"
-                required
-                minLength={MIN_PASSWORD_LENGTH}
-                value={fresh}
-                onChange={(e) => setFresh(e.target.value)}
-                autoComplete="new-password"
-                placeholder={AT_LEAST}
-              />
-            </label>
-            <label>
-              <span>New password again</span>
-              <input type="password" required minLength={MIN_PASSWORD_LENGTH} value={freshAgain} onChange={(e) => setFreshAgain(e.target.value)} autoComplete="new-password" />
-            </label>
-            <p className="door-status" role="status" aria-live="polite">
-              {error || " "}
-            </p>
-            <button type="submit" className="door-primary" disabled={busy}>
-              {busy ? "Saving…" : "Save and sign in"}
-            </button>
-            <p className="door-fine">{RISKS_SHORT}</p>
           </form>
         </>
       )}

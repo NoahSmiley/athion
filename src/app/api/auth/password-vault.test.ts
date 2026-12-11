@@ -397,4 +397,52 @@ describe("password routes on athion.me", { skip: skipUnlessServer }, () => {
     await assertSignedIn(cookieOf(upgraded)!, l.email, "the upgrading browser");
     assert.equal(await generation(legacy.id), 1);
   });
+
+  test("an account from before signs in on athion.me with the password it has: the page sends it once with keys derived from it, and from then on that password signs in here and in Flux", async () => {
+    const u = who();
+    const legacy = await insertLegacy(db, { ...u, password: PASSWORD });
+    // What the page does (components/password/client.ts, signIn): the keys from pre-login's salt first.
+    const first = await keysFor(u.email, PASSWORD);
+    const asked = await call("/api/auth/login", { json: { login: u.email, authKey: first.webKey, fluxKey: first.fluxKey } });
+    assert.deepEqual([asked.status, asked.body.upgrade], [409, true]);
+
+    // Then, with nothing shown, keys from the same password with a fresh salt, and the password.
+    const same = await credentialsFor(PASSWORD);
+    const wrong = await call("/api/auth/login", { json: { login: u.email, password: "not it at all", ...asWeb(same) } });
+    assert.deepEqual([wrong.status, wrong.body.error], [401, "Invalid email or password"]);
+    assert.ok((await row(legacy.id)).password_hash, "still from before");
+
+    const moved = await call("/api/auth/login", { json: { login: u.username, password: PASSWORD, ...asWeb(same) } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.ok(cookieOf(moved));
+    const stored = await row(legacy.id);
+    assert.deepEqual([stored.password_hash, stored.kdf_salt, stored.dm_vault_epoch], [null, same.salt, 1]);
+    const events = await db.query("select kind, detail from member_events where user_id = $1", [legacy.id]);
+    assert.deepEqual(events.rows, [{ kind: "upgraded", detail: "web" }]);
+
+    // The same password signs in as any keyed account's does, on athion.me and in Flux.
+    assert.ok(await signIn(u.email, PASSWORD));
+    const fluxKey = (await keysFor(u.email, PASSWORD, "/api/auth/flux/prelogin", bearer)).fluxKey;
+    assert.equal((await fluxLogin(u.username, fluxKey)).status, 200);
+  });
+
+  test("/login shows its sign-in to a member signed in on an account from before, and sends anyone else on", { skip: jwtSecret ? false : "set ATHION_TEST_JWT_SECRET to run" }, async () => {
+    const l = who();
+    const legacy = await insertLegacy(db, { ...l, password: PASSWORD });
+    const fromBefore = await mintedSession(legacy.id);
+    await assertSignedIn(fromBefore, l.email, "signed in from before");
+    const shown = await call("/login", { cookie: fromBefore });
+    assert.equal(shown.status, 200, "the sign-in that moves the account over");
+    assert.equal((await call("/signup", { cookie: fromBefore })).status, 307, "only the sign-in");
+
+    const k = who();
+    const keyed = await insertKeyed(db, { ...k, password: PASSWORD });
+    const sent = await call("/login?redirect=/settings", { cookie: await mintedSession(keyed.id, 0) });
+    assert.deepEqual([sent.status, new URL(sent.headers.get("location")!, "http://x").pathname], [307, "/settings"]);
+
+    // Once moved over, the new session is sent on like anyone's.
+    const moved = await call("/api/auth/login", { json: { login: l.email, password: PASSWORD, ...asWeb(await credentialsFor(PASSWORD)) } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.equal((await call("/login", { cookie: cookieOf(moved)! })).status, 307);
+  });
 });

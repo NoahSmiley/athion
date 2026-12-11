@@ -106,27 +106,31 @@ export async function checkNewPassword(password: string, owner: PasswordOwner): 
 
 /**
  * Signs in on athion.me: derives the webKey and sends it, with the fluxKey, which Athion uses only
- * for an account whose password was last set in Flux (it has no athion.me key yet). Answers:
- * "signed-in"; "upgrade", the account is from before Athion stopped receiving passwords and its
- * member must choose a new password (upgradeSignIn); "email-sent", the password was set in Flux and
- * Athion emailed a link to finish here. Otherwise a PasswordError with the message to show.
+ * for an account whose password was last set in Flux (it has no athion.me key yet). An account from
+ * before Athion stopped receiving passwords is moved over on the way, with this same password
+ * (upgradeSignIn), and signed in. Answers "signed-in", or "email-sent": the password was set in
+ * Flux and Athion emailed a link to finish here. Otherwise a PasswordError with the message to show.
  */
-export async function signIn(login: string, password: string): Promise<"signed-in" | "upgrade" | "email-sent"> {
+export async function signIn(login: string, password: string): Promise<"signed-in" | "email-sent"> {
   const { webKey, fluxKey } = await keysFor(login, password);
   const r = await postJson("/api/auth/login", { login, authKey: webKey, fluxKey });
-  if (r.status === 409 && r.body?.upgrade) return "upgrade";
+  if (r.status === 409 && r.body?.upgrade) {
+    await upgradeSignIn(login, password);
+    return "signed-in";
+  }
   if (r.status === 202 && r.body?.reason === "email_sent") return "email-sent";
   if (!r.ok) throw new PasswordError(String(r.body?.error ?? "Couldn't sign in."), r.status, r.body);
   return "signed-in";
 }
 
 /**
- * The one-time upgrade: the old password goes to Athion this once, to be checked against its old
- * hash; the new one (already checked against the rules, and different from the old) stays here,
- * and Athion gets only its salt, parameters, webKey and fluxKey's hash.
+ * The one-time upgrade, with the password the member just typed: keys derived from it with a fresh
+ * salt and the issued parameters (no rules checked: it is the password they have, not a new one),
+ * and the password itself, which goes to Athion this one last time to be checked against its bcrypt
+ * hash, as every sign-in did before. From then on only its keys are sent.
  */
-export async function upgradeSignIn(login: string, oldPassword: string, newPassword: string): Promise<void> {
-  const { credentials } = await newPasswordKeys(newPassword);
-  const r = await postJson("/api/auth/login", { login, password: oldPassword, ...credentials });
+async function upgradeSignIn(login: string, password: string): Promise<void> {
+  const { credentials } = await newPasswordKeys(password);
+  const r = await postJson("/api/auth/login", { login, password, ...credentials });
   if (!r.ok) throw new PasswordError(String(r.body?.error ?? "Couldn't sign in."), r.status, r.body);
 }

@@ -26,8 +26,9 @@ const tooManyWrong = () =>
  * username), so the person types their password once rather than signing in and then confirming.
  * Either way the browser's session is left as it was.
  *
- * An account from before answers 409 `{ reason: "upgrade" }` without using an attempt: its member
- * chooses a new password on athion.me's sign-in first (the one-time upgrade).
+ * An account from before answers 409 `{ reason: "upgrade" }` without using an attempt: the page
+ * sends its member to athion.me's sign-in (shown even while signed in, src/proxy.ts), where signing
+ * in with the same password moves the account over, then back here.
  *
  * Each check uses up one of the code's REAUTH_MAX_ATTEMPTS. The attempt is taken before the
  * key is compared, so parallel requests can't get more; when they're used up without a
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
       409,
     );
   }
-  // An account from before chooses its new password on athion.me's sign-in first (the upgrade).
+  // An account from before signs in on athion.me first, which moves it over with the same password.
   if (user && stateOf(user) === "legacy") {
     return reply(
       { error: "Athion is moving your account to its new sign-in. Sign in on athion.me first, then open this link again.", reason: "upgrade", upgrade: true },

@@ -204,6 +204,8 @@ function sentence(e: Event): string {
       return `${member} used their code ${e.detail === "flux" ? "in Flux" : "at athion.me"}`;
     case "password":
       return `${member} chose a password ${e.detail === "flux" ? "from Flux" : "at athion.me"}`;
+    case "upgraded":
+      return `${member} moved to the new sign-in, same password, ${e.detail === "flux" ? "in Flux" : "at athion.me"}`;
     default:
       return `${member}: ${e.kind}`;
   }

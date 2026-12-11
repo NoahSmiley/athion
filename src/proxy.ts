@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 import { contentSecurityPolicy, newNonce } from "@/lib/csp";
-import { sessionIsCurrent } from "@/lib/auth/session-generation";
+import { hasOldPassword, sessionIsCurrent } from "@/lib/auth/session-generation";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET!);
 
@@ -48,6 +48,7 @@ function isPublic(pathname: string): boolean {
 export async function proxy(request: NextRequest) {
   const token = request.cookies.get("auth_token")?.value;
   let isAuthenticated = false;
+  let userId: string | null = null;
 
   if (token) {
     try {
@@ -56,6 +57,7 @@ export async function proxy(request: NextRequest) {
       // (lib/auth/session.ts); tokens from before generations count as generation 0.
       const gen = typeof payload.gen === "number" ? payload.gen : 0;
       isAuthenticated = typeof payload.sub === "string" && (await sessionIsCurrent(payload.sub, gen));
+      if (isAuthenticated) userId = payload.sub as string;
     } catch {
       // Invalid or expired token, or the database couldn't say: not signed in.
     }
@@ -83,8 +85,11 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Redirect logged-in users away from auth pages
-  if (isAuthenticated && (pathname === "/login" || pathname === "/signup")) {
+  // Redirect logged-in users away from auth pages, but for a member whose account is still from
+  // before Athion stopped receiving passwords: /login is where they sign in once more, with the same
+  // password, to move it over (older Flux apps and the app-confirm page send them there).
+  const movesOver = isAuthenticated && pathname === "/login" && userId !== null && (await hasOldPassword(userId).catch(() => false));
+  if (isAuthenticated && !movesOver && (pathname === "/login" || pathname === "/signup")) {
     const redirectParam = request.nextUrl.searchParams.get("redirect");
     if (redirectParam) {
       try {

@@ -21,7 +21,9 @@ export function withoutFluxSecret(request: Request): NextResponse | null {
 
 export const refusals = {
   invalid: () => json({ error: "Invalid email or password", reason: "invalid" }, 401),
-  upgrade: () => json({ error: "Sign in once on athion.me, then come back.", reason: "upgrade" }, 409),
+  // Flux then moves the account over with the same password (../upgrade); apps from before Flux
+  // 0.8.5 say to sign in on athion.me once, which does the same there.
+  upgrade: () => json({ error: "This account moves to Athion's new sign-in with its password.", reason: "upgrade" }, 409),
   busy: (retryAfterMs: number) => json({ error: "Too many tries. Try again later.", reason: "busy" }, 429, retryAfter(retryAfterMs)),
   bad: (error: string) => json({ error, reason: "bad_request" }, 400),
 };
@@ -55,6 +57,10 @@ export type FluxCaller = {
   account: Account | null;
   /** Checks a fluxKey for the account; a wrong one counts as a failure (the account's, or the keyholder's), a right one marks the session as seen to pass. */
   check: (key: string) => Promise<KeyCheck>;
+  /** Counts a failure where a wrong key would (the upgrade's wrong password). */
+  fail: () => void;
+  /** Counts a pass where a right key would. */
+  pass: () => void;
 };
 
 /** What a session check says about its session, as Flux sends it; refused (400) when malformed. */
@@ -105,20 +111,22 @@ export async function callerFor(
   const s = facts ?? { session: null, sealed: false, proven: false, device: null };
   const limit = checkAppPasswordAttempt("flux", bucket, address.value, s.session, s.sealed, s.proven, s.device);
   if (!limit.ok) return { ok: false, response: refusals.busy(limit.retryAfterMs) };
+  const fail = () => recordAppPasswordFailure("flux", bucket, s.session, s.sealed, s.proven, s.device, address.value);
+  // A right key from a session: Athion has seen it (and its device) pass, so the account's
+  // keyholder caps never hold it off (rate-limit.ts, recordAppPasswordSuccess).
+  const pass = () => recordAppPasswordSuccess("flux", bucket, s.session, s.sealed, s.proven, s.device);
   return {
     ok: true,
     caller: {
       account,
       check: async (key) => {
         const checked = await checkKey(account, key, "flux");
-        if (!checked.ok && checked.reason === "invalid") {
-          recordAppPasswordFailure("flux", bucket, s.session, s.sealed, s.proven, s.device, address.value);
-        }
-        // A right key from a session: Athion has seen it (and its device) pass, so the account's
-        // keyholder caps never hold it off (rate-limit.ts, recordAppPasswordSuccess).
-        if (checked.ok) recordAppPasswordSuccess("flux", bucket, s.session, s.sealed, s.proven, s.device);
+        if (!checked.ok && checked.reason === "invalid") fail();
+        if (checked.ok) pass();
         return checked;
       },
+      fail,
+      pass,
     },
   };
 }

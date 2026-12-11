@@ -1,11 +1,16 @@
 # Athion password and the Flux DM vault (contract, rounds 7 to 10)
 
-Updated: 2026-12-08
+Updated: 2026-12-11
 
 The Athion account password is the only way a computer gets the keys to a member's Flux direct
 messages. Signing in with the password on a new computer unlocks the DMs: no recovery key, no
 linking codes. Neither Athion's server nor Flux's ever receives the password, or anything that
-opens the keys. This file is the contract the Athion side (this repository) builds; the Flux
+opens the keys, with one exception, said plainly: an account from before this scheme (a bcrypt
+hash, section 2) sends its password once more, at the sign-in that moves it over (section 3c), so
+Athion can check it against the bcrypt hash, as every sign-in did before. From athion.me's page
+it goes straight to Athion; from the Flux app it passes through Flux's server, which relays it to
+Athion. Both are over TLS, and neither server stores or logs it. After that sign-in, nothing sends
+it again. This file is the contract the Athion side (this repository) builds; the Flux
 server and app build against the same one. Section 8 lists where this implementation is more
 specific than the contract text.
 
@@ -155,6 +160,38 @@ and says so when no link is waiting. This keeps "a password set in Flux stops op
 until it is finished there", which refusing to clear the web verifier when mail isn't configured
 would lose; a failed mail can't lock the founder out, since he has the shell.
 
+## 3c. An account from before moves over at its next sign-in, with the same password
+
+An account from before this scheme has only a bcrypt `password_hash`. It moves over the next time
+its member signs in, in Flux or on athion.me, with the password they already have and nothing
+else to do (no new password, no extra screen, no trip to athion.me from Flux):
+
+1. The sign-in runs as for any account (pre-login's made-up salt, the key derived from it) and is
+   answered 409 `upgrade`.
+2. The app or page derives keys from the SAME password with a fresh salt and the issued
+   parameters, and sends the password itself, as typed, with them: athion.me's page sends its
+   webKey and the fluxKey's hash to `POST /api/auth/login`; the Flux app sends the fluxKey and the
+   webKey's hash to Flux's server, which relays them to `POST /api/auth/flux/upgrade` with its app
+   secret. No password rules are checked: it is the password the member has, not a new one.
+3. Athion checks the password against the bcrypt hash and sets BOTH verifiers from the keys
+   (`upgradeLegacy`), so the same password signs in on athion.me and in Flux from then on. It drops
+   the vault (there is none; the epoch goes up by one), ends the account's other athion.me
+   sessions (section 3b), forgets the bcrypt hash, and logs `upgraded` (`web` or `flux`) in the
+   members' events. The sign-in then goes on as any other: athion.me sets its session; Flux's
+   server signs the member in and the app sets up the DM keys with the keys it derived.
+
+That request is the one time the password reaches Athion again (from Flux, through Flux's server
+too), as every sign-in to Athion sent it before this scheme. Flux's route setting athion.me's
+verifier is the one exception to section 3a: the request proves the password itself, which is all
+athion.me's own sign-in asks for, so it chooses nothing for athion.me that the password's holder
+couldn't choose there. A wrong password, an unknown login, an account without a password and one
+already moved over all answer 401 `invalid` after one bcrypt check's worth of time; the request
+counts in the same limits as the sign-in it finishes (section 7).
+
+A Flux app from before 0.8.5 can't do this (it never sends the password): it says to sign in on
+athion.me once. `/login` shows its sign-in even to a member signed in on such an account, so that
+works from the app's "Open athion.me" button too.
+
 ## 3b. athion.me sessions end on a password change or reset
 
 Every user has a session generation (`users.session_generation`, migration 0023), and every
@@ -190,8 +227,8 @@ password), and a modified client could only hurt its own account. In order, on
 5. `low` contains neither the account's username nor its email's local part (each NFKC,
    lowercased, trimmed, and only when 4 or more code points). `personal`.
 
-On the one-time upgrade and on a change, the page also refuses a new password equal (after NFKC)
-to the current one. No third-party breach APIs. Pages load the list only where a password is chosen.
+On a change, the page also refuses a new password equal (after NFKC) to the current one. The
+one-time upgrade at sign-in (section 3c) keeps the password the member has and checks no rules. No third-party breach APIs. Pages load the list only where a password is chosen.
 
 ## 5. Login normalisation (identical in Rust and TypeScript)
 
@@ -215,7 +252,7 @@ A request with no `Origin` header, or another site's, is refused 403 (`fromThisS
 | `POST /api/auth/web-key/check` | `{ token }` | 200 `{ ok, email }` while the link can be used; 400 `{ reason: "gone" }` |
 | `POST /api/auth/web-key/confirm` | `{ token, authKey: webKey }` | 200 `{ ok }`, signed in, web verifier set, link spent; 401 `{ reason: "mismatch" }` (another password; the link stays); 400 `{ reason: "gone" }`; 429 |
 | `POST /api/auth/ide/approve` | `{ code }` | as before; 429 `{ reason: "busy" }` past 10 approvals per account or 30 per address an hour |
-| (the upgrade) `POST /api/auth/login` | `{ login, password: <old>, salt, kdf, authKey: <new webKey>, fluxKeyHash: <new> }` | 200 session: bcrypt checked the old password, both verifiers from the new keys, vault dropped, epoch + 1, bcrypt gone; 401 wrong old password; 400 |
+| (the upgrade, section 3c) `POST /api/auth/login` | `{ login, password, salt, kdf, authKey: <webKey>, fluxKeyHash }`, the keys derived from that same password with a fresh salt | 200 session: bcrypt checked the password, both verifiers from the keys, vault dropped, epoch + 1, bcrypt gone; 401 "Invalid email or password"; 400 |
 | `POST /api/auth/signup` | `{ email, displayName, inviteCode, salt, kdf, authKey, fluxKeyHash }` | as before |
 | `POST /api/auth/setup-code/check` | `{ code }` | 200 adds `username`, and `replaces` (the account has a password) |
 | `POST /api/auth/setup-code/claim` | `{ code, salt, kdf, authKey, fluxKeyHash }` | as before; over an existing password it drops the vault (epoch + 1) |
@@ -252,7 +289,8 @@ with `sealed: true`, else 400): base64url of the SHA-256 of that computer's id, 
 | route | body | answers |
 | --- | --- | --- |
 | `prelogin` | `{ login }` | 200 `{ salt, kdf }`; 429 |
-| `login` | `{ login, authKey }` | 200 `{ member: { id, email, displayName, username }, vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade`; 429 `busy` |
+| `login` | `{ login, authKey }` | 200 `{ member: { id, email, displayName, username }, vault: { dmVault, epoch } }`; 401 `invalid`; 409 `upgrade` (the app then sends `upgrade`); 429 `busy` |
+| `upgrade` | `{ login, password, salt, kdf, authKey, webKeyHash }`, or `{ email, session, ... }` in place of `login` from a signed-in Flux session (as `confirm`) | section 3c: `password` as typed (1 to 1024 characters), the rest derived from it with a fresh salt. Both verifiers set. 200 as `login` (the epoch now one up); 401 `invalid` (wrong password, unknown login, no password, already moved over); 400; 429. Counted as `login` (as `confirm`, with a session) |
 | `confirm` | `{ email, authKey, session }` | 200 `{ vault: { dmVault, epoch } }`; 401; 409 `upgrade`; 400; 429 |
 | `vault` | `{ email, authKey, dmVault, epoch, session }` | creates one where there is none: 200 `{ epoch }`; 409 `{ reason: "epoch", epoch }` (the current epoch); 409 `{ reason: "exists", epoch }`; 401; 409 `upgrade`; 400; 429 |
 | `vault-replace` | `{ email, authKey, dmVault, current, session }` | `current` = the stored vault string being replaced. 200 `{ epoch }` (unchanged); 409 `{ reason: "changed", epoch }` when the stored vault isn't `current` (none stored included); 401; 409 `upgrade`; 400; 429 |
@@ -276,7 +314,9 @@ choose the password: a Flux session alone can't.
 
 ## 7. Rate limits
 
-In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
+In memory; they reset when the server restarts (`src/lib/rate-limit.ts`). The upgrade of section
+3c counts as the sign-in it finishes: on athion.me, in the sign-in's buckets; through Flux, as
+`login` (as `confirm`, from a signed-in session), a wrong password as a wrong key.
 
 - Per address: every check counts, 10 every 15 minutes for key checks. An IPv6 address counts by
   its /64 (an IPv4-mapped one as its IPv4 address), on athion.me (the request's address) and in
@@ -340,8 +380,8 @@ In memory; they reset when the server restarts (`src/lib/rate-limit.ts`).
 
 1. A login that names no account answers 401 `invalid`, like a wrong key; only an account not yet
    upgraded answers 409, and those only get fewer.
-2. A wrong old password on the upgrade answers 401 "That isn't your current password."; malformed
-   new credentials 400.
+2. A wrong password on the upgrade at sign-in answers 401 "Invalid email or password" (on Flux's
+   route, `invalid`); in Settings, 401 `invalid`. Malformed credentials 400.
 3. `confirm`, `vault`, `vault-replace` and `password` answer 409 `upgrade` for an account not yet
    upgraded; `password` answers 409 `changed` if the password changed while it was checked.
 4. `vault`'s and `vault-replace`'s 409s carry the current `epoch`; refusals carry a `reason`
@@ -390,7 +430,8 @@ remains:
 - `src/lib/auth/password-rules.ts`: rules v1. `public/passwords/`: the list and its license.
 - `src/lib/auth/auth-key.ts`: verifiers; made-up salts; login normalisation.
 - `src/lib/auth/accounts.ts`: pre-login, key checks per audience, the upgrade, password changes,
-  the vault (create, replace, drop).
+  the vault (create, replace, drop). `src/app/api/auth/flux/upgrade/route.ts`: the upgrade from
+  Flux (section 3c).
 - `src/lib/auth/web-key.ts`: the emailed link that finishes athion.me's key after a password set
   in Flux; `src/app/(main)/auth/finish-sign-in/`: its page; `scripts/web-key-link.ts`: the owner's
   fallback when the email doesn't arrive.

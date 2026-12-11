@@ -63,7 +63,7 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
   });
 
   test("every route wants Flux's secret: 401 { reason: 'app_secret' } without it, a wrong one, or another scheme", async () => {
-    for (const route of ["prelogin", "login", "confirm", "vault", "vault-replace", "password", "first-password", "vault-status"]) {
+    for (const route of ["prelogin", "login", "upgrade", "confirm", "vault", "vault-replace", "password", "first-password", "vault-status"]) {
       for (const headers of [null, { authorization: `Bearer ${APP_SECRET.slice(1)}` }, { authorization: `Basic ${APP_SECRET}` }]) {
         const res = await flux(route, { login: "x@example.test", email: "x@example.test" }, headers);
         assert.equal(res.status, 401, `${route} ${JSON.stringify(headers)}`);
@@ -521,5 +521,120 @@ describe("Flux's password routes", { skip: skipUnlessServer }, () => {
     const full = await flux("confirm", { email: k.email, authKey: k.fluxKey, clientAddress: `${net}:ffff::1`, sealed: true });
     assert.deepEqual([full.status, full.body.reason], [429, "busy"], "the /48's share is used up");
     assert.equal((await flux("confirm", { email: k.email, authKey: k.fluxKey, clientAddress: `2001:db8:${(0xb000 + n).toString(16)}:1::1`, sealed: true })).status, 200, "another /48");
+  });
+
+  // The one-time upgrade through Flux (../upgrade): an account from before moves over as its member
+  // signs in to Flux, with the same password.
+  const legacy = async () => {
+    const l = who();
+    return { ...l, ...(await insertLegacy(db, { ...l, password: PASSWORD, displayName: "Riley" })) };
+  };
+  /** What the app sends for an account from before: the password as typed, and keys it derived from it with a fresh salt. */
+  const upgradeBody = async (password: string, typed = password) => {
+    const c = await credentialsFor(password);
+    return { body: { password: typed, salt: c.salt, kdf: c.kdf, authKey: c.fluxKey, webKeyHash: c.webKeyHash }, keys: c };
+  };
+  const events = async (id: string) =>
+    (await db.query("select kind, detail from member_events where user_id = $1 order by id", [id])).rows.map((r) => `${r.kind}:${r.detail}`);
+
+  test("upgrade: an account from before moves over with the password it has; that same password then signs in to Flux and to athion.me", async () => {
+    const l = await legacy();
+    const asked = await flux("login", { login: l.email, authKey: (await keysFor(l.email, PASSWORD, "/api/auth/flux/prelogin", bearer)).fluxKey });
+    assert.deepEqual([asked.status, asked.body.reason], [409, "upgrade"]);
+
+    const { body, keys } = await upgradeBody(PASSWORD);
+    const moved = await flux("upgrade", { login: l.username, ...body });
+    assert.deepEqual(
+      [moved.status, moved.body],
+      [200, { member: { id: l.id, email: l.email, displayName: "Riley", username: l.username }, vault: { dmVault: null, epoch: 1 } }],
+      moved.text,
+    );
+    const after = await row(l.id);
+    assert.equal(after.password_hash, null, "bcrypt is forgotten");
+    assert.equal(after.kdf_salt, keys.salt);
+    assert.match(after.web_auth_key_hash, /^scrypt\$32768\$8\$1\$/, "athion.me's verifier is set too");
+    assert.match(after.flux_auth_key_hash, /^scrypt\$32768\$8\$1\$/);
+    assert.deepEqual([after.dm_vault, after.dm_vault_epoch], [null, 1], "the vault is dropped (there was none) and the epoch moves on");
+    assert.deepEqual(await events(l.id), ["upgraded:flux"]);
+
+    // The same password, from now on through its keys only: Flux's sign-in, and athion.me's.
+    const flux2 = await flux("login", { login: l.email, authKey: (await keysFor(l.email, PASSWORD, "/api/auth/flux/prelogin", bearer)).fluxKey });
+    assert.deepEqual([flux2.status, flux2.body.vault], [200, { dmVault: null, epoch: 1 }]);
+    const web = await call("/api/auth/login", { json: { login: l.email, authKey: (await keysFor(l.email, PASSWORD)).webKey } });
+    assert.equal(web.status, 200, web.text);
+    assert.ok(cookieOf(web));
+
+    // Upgraded already: refused as a wrong password would be, and nothing changes.
+    const again = await flux("upgrade", { login: l.email, ...(await upgradeBody(PASSWORD)).body });
+    assert.deepEqual([again.status, again.body], [401, { error: "Invalid email or password", reason: "invalid" }]);
+    assert.equal((await row(l.id)).kdf_salt, keys.salt);
+  });
+
+  test("upgrade: a wrong password, a login with no account, an account with no password or a keyed one, and a malformed body change nothing", async () => {
+    const l = await legacy();
+    const wrong = await flux("upgrade", { login: l.email, ...(await upgradeBody(NEW_PASSWORD)).body });
+    assert.deepEqual([wrong.status, wrong.body], [401, { error: "Invalid email or password", reason: "invalid" }], "keys and password of another password");
+    const mismatched = await flux("upgrade", { login: l.email, ...(await upgradeBody(PASSWORD, "not it at all")).body });
+    assert.equal(mismatched.status, 401, "the right password's keys with a wrong password");
+    assert.ok((await row(l.id)).password_hash, "still from before");
+
+    const { body } = await upgradeBody(PASSWORD);
+    assert.equal((await flux("upgrade", { login: `nobody-${run}@example.test`, ...body })).status, 401);
+    const none = who();
+    await db.query("insert into users (email, username) values ($1, $2)", [none.email, none.username]);
+    assert.equal((await flux("upgrade", { login: none.email, ...body })).status, 401, "an account with no password chooses one, it doesn't upgrade");
+    const k = await keyed();
+    assert.equal((await flux("upgrade", { login: k.email, ...(await upgradeBody(PASSWORD)).body })).status, 401, "a keyed account");
+    assert.equal((await row(k.id)).kdf_salt, k.salt);
+
+    for (const [what, change] of [
+      ["no password", { password: undefined }],
+      ["an empty password", { password: "" }],
+      ["a password that isn't text", { password: 42 }],
+      ["a password longer than any", { password: "x".repeat(1025) }],
+      ["no webKeyHash", { webKeyHash: undefined }],
+      ["a webKeyHash that isn't one", { webKeyHash: "short" }],
+      ["an authKey that isn't one", { authKey: "short" }],
+      ["parameters below the floor", { kdf: { alg: "argon2id", m: 8192, t: 3, p: 1 } }],
+      ["no login", { login: undefined }],
+    ] as const) {
+      const res = await flux("upgrade", { login: l.email, ...body, ...change });
+      assert.deepEqual([res.status, res.body.reason], [400, "bad_request"], what);
+    }
+    assert.ok((await row(l.id)).password_hash, "still from before");
+    assert.deepEqual(await events(l.id), []);
+  });
+
+  test("upgrade from a signed-in Flux session names the account by email and the session, as confirm does", async () => {
+    const l = await legacy();
+    const { body } = await upgradeBody(PASSWORD);
+    assert.equal((await flux("upgrade", { email: l.email, ...body, session: undefined })).status, 400, "the session is required");
+    assert.equal((await flux("upgrade", { email: l.username, ...body })).status, 400, "an email, as Flux provisions by");
+    const moved = await flux("upgrade", { email: l.email, ...body, proven: true });
+    assert.deepEqual([moved.status, moved.body.member?.email, moved.body.vault], [200, l.email, { dmVault: null, epoch: 1 }], moved.text);
+  });
+
+  test("upgrade counts as a sign-in: the member address's 10, and a wrong password in the account's failures", async () => {
+    const l = await legacy();
+    const { body } = await upgradeBody(PASSWORD);
+    const here = `198.51.100.${n}-${run}`;
+    const fluxKey = (await keysFor(l.email, PASSWORD, "/api/auth/flux/prelogin", bearer)).fluxKey;
+    for (let i = 0; i < 5; i++) assert.equal((await flux("login", { login: l.email, authKey: fluxKey, clientAddress: here })).status, 409);
+    for (let i = 0; i < 5; i++) assert.equal((await flux("upgrade", { login: l.email, ...body, password: "not it", clientAddress: here })).status, 401);
+    const held = await flux("upgrade", { login: l.email, ...body, clientAddress: here });
+    assert.deepEqual([held.status, held.body.reason], [429, "busy"], "sign-ins and upgrades share the address's 10");
+
+    // 25 wrong passwords in all fill the account's shared bucket: an address that guessed wrong
+    // waits, even with the right password; a fresh one gets its check and moves the account over.
+    const others = [`198.51.100.${n}-b-${run}`, `198.51.100.${n}-c-${run}`];
+    for (let i = 0; i < 20; i++) {
+      assert.equal((await flux("upgrade", { login: l.email, ...body, password: "not it", clientAddress: others[Math.floor(i / 10)] })).status, 401);
+    }
+    const third = `198.51.100.${n}-d-${run}`;
+    assert.equal((await flux("upgrade", { login: l.email, ...body, password: "not it", clientAddress: third })).status, 401);
+    const waits = await flux("upgrade", { login: l.email, ...body, clientAddress: third });
+    assert.deepEqual([waits.status, waits.body.reason], [429, "busy"], "an address that guessed wrong waits while the bucket is full");
+    assert.ok((await row(l.id)).password_hash, "still from before");
+    assert.equal((await flux("upgrade", { login: l.email, ...body })).status, 200, "a fresh address moves it over");
   });
 });

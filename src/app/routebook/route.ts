@@ -26,7 +26,7 @@ async function build(): Promise<{ html: string; policy: string }> {
     ["index.html", "skin.css", "map.js", "touch.js", "live.js", "ui.js"].map(async (f) => (await readFile(path.join(DIR, f), "utf8")).replace(/\r\n?/g, "\n")),
   );
   const html = app
-    .replace(/<title>[^<]*<\/title>/, "<title>Quinn's Routebook</title>")
+    .replace(/<title>[^<]*<\/title>/, '<title>Quinn\'s Routebook</title><link rel="icon" href="/routebook/eye.webp"><link rel="apple-touch-icon" href="/routebook/icon.png">')
     .replace("</span> ROUTEBOOK</b>", "</span> QUINN'S ROUTEBOOK</b>")
     .replace("</style>", () => `</style><style>${skin}</style>`)
     .replace(/<\/html>\s*$/, () => `${scripts.map((s) => `<script>${s}</script>`).join("")}</html>`);

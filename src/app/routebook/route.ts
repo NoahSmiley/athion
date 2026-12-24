@@ -5,7 +5,7 @@ import path from "node:path";
 // athion.me/routebook: Quinn's Routebook, a Deadlock strategy board. Quinn's app is one
 // self-contained HTML file, content/routebook/index.html, kept as Quinn made it (to update it,
 // replace the file). This route puts Quinn's name on it and adds touch.js, a layout and controls for
-// phones, and live.js, live sessions, which talk to services/routebook.
+// phones, and live.js, the shared board, which talks to services/routebook.
 //
 // Open without an account (PUBLIC_PATHS in src/proxy.ts), and kept out of search engines.
 //

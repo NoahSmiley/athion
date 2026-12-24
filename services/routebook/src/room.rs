@@ -1,15 +1,14 @@
-//! A shared board: a map of keys to JSON values, last write wins, in the order the server sees
+//! The shared board: a map of keys to JSON values, last write wins, in the order the server sees
 //! the writes. The server never looks inside a value; the page checks each one before drawing it.
 
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::mpsc;
 
 pub type Doc = BTreeMap<String, Box<RawValue>>;
 
-pub const MAX_PEERS: usize = 24;
+pub const MAX_PEERS: usize = 60;
 const MAX_KEYS: usize = 8_000;
 const MAX_KEY_LEN: usize = 80;
 const MAX_VALUE_LEN: usize = 256 * 1024;
@@ -27,7 +26,6 @@ pub struct Room {
     pub bytes: usize,
     pub peers: Vec<Peer>,
     pub dirty: bool,
-    pub touched: Instant,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,7 +37,7 @@ pub enum SetError {
 impl Room {
     pub fn new(doc: Doc) -> Self {
         let bytes = doc.iter().map(|(k, v)| k.len() + v.get().len()).sum();
-        Room { doc, bytes, peers: Vec::new(), dirty: false, touched: Instant::now() }
+        Room { doc, bytes, peers: Vec::new(), dirty: false }
     }
 
     /// Applies a batch whole or not at all. A null value deletes its key.
@@ -77,7 +75,6 @@ impl Room {
         }
         self.bytes = bytes;
         self.dirty = true;
-        self.touched = Instant::now();
         Ok(())
     }
 

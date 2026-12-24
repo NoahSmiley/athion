@@ -1,8 +1,7 @@
-//! Live sessions for Quinn's Routebook (athion.me/routebook): one WebSocket per open board.
+//! The shared board of Quinn's Routebook (athion.me/routebook): one WebSocket per open page.
 //!
-//! No account: whoever has a session's link can see and change its board, so the link's code is
-//! long and random and the browser keeps it out of requests (it is in the URL's fragment).
-//! Boards are kept on disk between visits and thrown away after 30 days without a change.
+//! No account: everyone who opens the page sees and changes the same board. Because anyone can also
+//! empty it, a copy is set aside every ten minutes while it is changing (see `back_up`).
 
 mod room;
 
@@ -21,8 +20,8 @@ use room::{Doc, Peer, Room, SetError, MAX_PEERS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
+    collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc, Mutex,
@@ -33,23 +32,18 @@ use tokio::sync::mpsc;
 
 const MAX_MESSAGE: usize = 512 * 1024;
 const MAX_SOCKETS_PER_IP: usize = 24;
-const MAX_NEW_ROOMS_PER_IP_HOUR: usize = 30;
-const MAX_ROOM_FILES: usize = 2_000;
-const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
+const COPY_EVERY: Duration = Duration::from_secs(600);
+const KEEP_COPIES: usize = 144;
+const KEEP_DAYS: usize = 60;
 const SAVE_EVERY: Duration = Duration::from_secs(2);
 const SILENT_FOR: Duration = Duration::from_secs(60);
 const MESSAGES_PER_SECOND: f64 = 90.0;
 const BURST: f64 = 300.0;
 
-#[derive(Default)]
-struct Ip {
-    sockets: usize,
-    created: Vec<Instant>,
-}
-
 struct App {
-    rooms: Mutex<HashMap<String, Room>>,
-    ips: Mutex<HashMap<String, Ip>>,
+    room: Mutex<Room>,
+    /// Open connections per address.
+    ips: Mutex<HashMap<String, usize>>,
     next_id: AtomicU32,
     dir: PathBuf,
     origins: Vec<String>,
@@ -60,17 +54,14 @@ struct App {
 #[derive(Deserialize)]
 struct Wire {
     t: String,
-    room: Option<String>,
     name: Option<String>,
-    #[serde(default)]
-    create: bool,
     n: Option<u64>,
     kv: Option<Doc>,
     d: Option<Box<RawValue>>,
 }
 
 enum In {
-    Join { room: String, name: String, create: bool },
+    Join { name: String },
     Set { n: u64, kv: Doc },
     /// Where this person is and what they are drawing; passed on, never kept.
     P { d: Box<RawValue> },
@@ -81,7 +72,7 @@ enum In {
 fn parse(text: &str) -> Option<In> {
     let w: Wire = serde_json::from_str(text).ok()?;
     Some(match w.t.as_str() {
-        "join" => In::Join { room: w.room?, name: w.name.unwrap_or_default(), create: w.create },
+        "join" => In::Join { name: w.name.unwrap_or_default() },
         "set" => In::Set { n: w.n?, kv: w.kv? },
         "p" => In::P { d: w.d? },
         "name" => In::Name { name: w.name? },
@@ -108,7 +99,6 @@ struct PresenceOut<'a> {
 struct Welcome<'a> {
     t: &'static str,
     you: serde_json::Value,
-    created: bool,
     doc: &'a Doc,
     peers: Vec<serde_json::Value>,
 }
@@ -123,17 +113,19 @@ fn clean_name(name: &str) -> String {
     if name.is_empty() { "Guest".into() } else { name.into() }
 }
 
-fn good_room(id: &str) -> bool {
-    (16..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
 #[tokio::main]
 async fn main() {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
     let dir = PathBuf::from(env("ROUTEBOOK_DIR", "/var/lib/routebook"));
     std::fs::create_dir_all(&dir).expect("create the board folder");
+    // A board that can't be read stops the start, rather than being replaced by an empty one.
+    let doc = match std::fs::read_to_string(dir.join("board.json")) {
+        Ok(text) => serde_json::from_str(&text).expect("read board.json"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Doc::new(),
+        Err(e) => panic!("could not open board.json: {e}"),
+    };
     let app = Arc::new(App {
-        rooms: Mutex::default(),
+        room: Mutex::new(Room::new(doc)),
         ips: Mutex::default(),
         next_id: AtomicU32::new(1),
         dir,
@@ -144,13 +136,15 @@ async fn main() {
     });
     let keeper = app.clone();
     tokio::spawn(async move {
-        let mut last_prune: Option<Instant> = None;
+        let mut copied = Instant::now();
         loop {
             tokio::time::sleep(SAVE_EVERY).await;
             save(&keeper);
-            if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
-                last_prune = Some(Instant::now());
-                prune(&keeper);
+            if copied.elapsed() > COPY_EVERY {
+                copied = Instant::now();
+                if let Err(e) = back_up(&keeper.dir) {
+                    eprintln!("could not set a copy aside: {e}");
+                }
             }
         }
     });
@@ -171,55 +165,54 @@ async fn main() {
     save(&app);
 }
 
-fn file(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.json"))
-}
-
-/// Writes changed boards and lets go of boards nobody has open.
 fn save(app: &App) {
-    let changed: Vec<(String, String)> = {
-        let mut rooms = app.rooms.lock().unwrap();
-        rooms
-            .iter_mut()
-            .filter(|(_, r)| r.dirty)
-            .map(|(id, r)| {
-                r.dirty = false;
-                (id.clone(), serde_json::to_string(&r.doc).unwrap_or_default())
-            })
-            .collect()
-    };
-    for (id, text) in changed {
-        let tmp = app.dir.join(format!("{id}.tmp"));
-        let done = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file(&app.dir, &id)));
-        if let Err(e) = done {
-            eprintln!("could not save a board: {e}");
-            if let Some(r) = app.rooms.lock().unwrap().get_mut(&id) {
-                r.dirty = true;
-            }
+    let text = {
+        let mut room = app.room.lock().unwrap();
+        if !room.dirty {
+            return;
         }
+        room.dirty = false;
+        serde_json::to_string(&room.doc).expect("json")
+    };
+    let tmp = app.dir.join("board.tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, app.dir.join("board.json"))) {
+        eprintln!("could not save the board: {e}");
+        app.room.lock().unwrap().dirty = true;
     }
-    let mut rooms = app.rooms.lock().unwrap();
-    rooms.retain(|_, r| r.dirty || !r.peers.is_empty() || r.touched.elapsed() < Duration::from_secs(60));
 }
 
-fn prune(app: &App) {
-    let Ok(entries) = std::fs::read_dir(&app.dir) else { return };
-    for e in entries.flatten() {
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|d| d > KEEP));
-        let path = e.path();
-        let ours = path.extension().is_some_and(|x| x == "json" || x == "tmp");
-        let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-        if old && ours && !app.rooms.lock().unwrap().contains_key(&id) {
-            let _ = std::fs::remove_file(path);
-        }
+/// Copies the board to `history/<seconds>.json` if it changed since the last copy, then thins the
+/// copies out: the newest 144, and one a day for 60 days.
+fn back_up(dir: &std::path::Path) -> std::io::Result<()> {
+    let (board, history) = (dir.join("board.json"), dir.join("history"));
+    let Ok(meta) = board.metadata() else { return Ok(()) };
+    std::fs::create_dir_all(&history)?;
+    let changed = meta.modified()?.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let mut copies: Vec<u64> = std::fs::read_dir(&history)?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json")?.parse().ok())
+        .collect();
+    if !copies.contains(&changed) {
+        std::fs::copy(&board, history.join(format!("{changed}.json")))?;
+        copies.push(changed);
     }
-    app.ips.lock().unwrap().retain(|_, ip| {
-        ip.created.retain(|t| t.elapsed() < Duration::from_secs(3600));
-        ip.sockets > 0 || !ip.created.is_empty()
+    for old in surplus(copies) {
+        std::fs::remove_file(history.join(format!("{old}.json")))?;
+    }
+    Ok(())
+}
+
+/// Which copies to let go, given when each was made.
+fn surplus(mut copies: Vec<u64>) -> Vec<u64> {
+    copies.sort_unstable_by(|a, b| b.cmp(a));
+    let mut days = HashSet::new();
+    let mut n = 0;
+    copies.retain(|t| {
+        n += 1;
+        let last_of_day = days.insert(t / 86_400) && days.len() <= KEEP_DAYS;
+        n > KEEP_COPIES && !last_of_day
     });
+    copies
 }
 
 /// The visitor's address as Caddy, the only way in, saw it: the last one in the header.
@@ -240,62 +233,36 @@ async fn upgrade(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketU
     }
     let ip = address(&headers);
     {
-        let mut ips = app.ips.lock().unwrap();
-        let e = ips.entry(ip.clone()).or_default();
-        if e.sockets >= MAX_SOCKETS_PER_IP {
+        let ips = app.ips.lock().unwrap();
+        if ips.get(&ip).is_some_and(|n| *n >= MAX_SOCKETS_PER_IP) {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
         }
     }
     ws.max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
         .on_upgrade(move |socket| async move {
-            app.ips.lock().unwrap().entry(ip.clone()).or_default().sockets += 1;
-            session(&app, &ip, socket).await;
-            if let Some(e) = app.ips.lock().unwrap().get_mut(&ip) {
-                e.sockets -= 1;
+            *app.ips.lock().unwrap().entry(ip.clone()).or_default() += 1;
+            session(&app, socket).await;
+            let mut ips = app.ips.lock().unwrap();
+            if let Some(n) = ips.get_mut(&ip) {
+                *n -= 1;
+                if *n == 0 {
+                    ips.remove(&ip);
+                }
             }
         })
 }
 
-enum Refused {
-    Gone,
-    Busy,
-}
-
-/// Finds the board, or makes it. On success this person is in the room and `Welcome` is queued.
-fn enter(app: &App, ip: &str, id: &str, name: String, create: bool, tx: mpsc::Sender<Arc<str>>) -> Result<u32, Refused> {
-    let mut rooms = app.rooms.lock().unwrap();
-    let mut created = false;
-    if !rooms.contains_key(id) {
-        let room = match std::fs::read_to_string(file(&app.dir, id)) {
-            Ok(text) => Room::new(serde_json::from_str(&text).map_err(|_| Refused::Gone)?),
-            Err(_) if create => {
-                let mut ips = app.ips.lock().unwrap();
-                let made = &mut ips.entry(ip.to_owned()).or_default().created;
-                made.retain(|t| t.elapsed() < Duration::from_secs(3600));
-                let files = std::fs::read_dir(&app.dir).map_or(0, |d| d.count());
-                if made.len() >= MAX_NEW_ROOMS_PER_IP_HOUR || files >= MAX_ROOM_FILES {
-                    return Err(Refused::Busy);
-                }
-                made.push(Instant::now());
-                created = true;
-                let mut room = Room::new(Doc::new());
-                room.dirty = true;
-                room
-            }
-            Err(_) => return Err(Refused::Gone),
-        };
-        rooms.insert(id.to_owned(), room);
-    }
-    let room = rooms.get_mut(id).expect("just added");
+/// Puts this person on the board and queues its `Welcome`. None when it is full of people.
+fn enter(app: &App, name: String, tx: mpsc::Sender<Arc<str>>) -> Option<u32> {
+    let mut room = app.room.lock().unwrap();
     if room.peers.len() >= MAX_PEERS {
-        return Err(Refused::Busy);
+        return None;
     }
     let me = Peer { id: app.next_id.fetch_add(1, Ordering::Relaxed), name, color: room.free_color(), tx };
     let welcome = Welcome {
         t: "welcome",
         you: card(&me),
-        created,
         doc: &room.doc,
         peers: room.peers.iter().map(card).collect(),
     };
@@ -304,25 +271,19 @@ fn enter(app: &App, ip: &str, id: &str, name: String, create: bool, tx: mpsc::Se
     let my_id = me.id;
     room.broadcast(my_id, &hello, false);
     room.peers.push(me);
-    room.touched = Instant::now();
-    Ok(my_id)
+    Some(my_id)
 }
 
-async fn session(app: &App, ip: &str, socket: WebSocket) {
+async fn session(app: &App, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let first = tokio::time::timeout(Duration::from_secs(10), stream.next()).await;
     let Ok(Some(Ok(Message::Text(first)))) = first else { return };
-    let Some(In::Join { room: id, name, create }) = parse(&first) else { return };
+    let Some(In::Join { name }) = parse(&first) else { return };
     let (tx, mut rx) = mpsc::channel::<Arc<str>>(512);
-    let entered = if good_room(&id) { enter(app, ip, &id, clean_name(&name), create, tx.clone()) } else { Err(Refused::Gone) };
-    let me = match entered {
-        Ok(me) => me,
-        Err(why) => {
-            let t = if matches!(why, Refused::Gone) { "gone" } else { "busy" };
-            let _ = sink.send(Message::Text(json!({ "t": t }).to_string().into())).await;
-            let _ = sink.close().await;
-            return;
-        }
+    let Some(me) = enter(app, clean_name(&name), tx.clone()) else {
+        let _ = sink.send(Message::Text(json!({ "t": "busy" }).to_string().into())).await;
+        let _ = sink.close().await;
+        return;
     };
     // Only the room and this loop's `own` can send; when the room lets this person go for being
     // too slow, the writer has to stop as well, so the loop holds a weak handle.
@@ -353,25 +314,21 @@ async fn session(app: &App, ip: &str, socket: WebSocket) {
             }
             let Some(msg) = parse(&text) else { break };
             let Some(own) = own.upgrade() else { break };
-            if !handle(app, &id, me, msg, &own) {
+            if !handle(app, me, msg, &own) {
                 break;
             }
         }
     };
     tokio::select! { _ = writer => {}, _ = reader => {} }
-    let mut rooms = app.rooms.lock().unwrap();
-    if let Some(room) = rooms.get_mut(&id) {
-        room.peers.retain(|p| p.id != me);
-        room.touched = Instant::now();
-        let bye: Arc<str> = json!({ "t": "leave", "id": me }).to_string().into();
-        room.broadcast(me, &bye, false);
-    }
+    let mut room = app.room.lock().unwrap();
+    room.peers.retain(|p| p.id != me);
+    let bye: Arc<str> = json!({ "t": "leave", "id": me }).to_string().into();
+    room.broadcast(me, &bye, false);
 }
 
 /// False ends the connection.
-fn handle(app: &App, id: &str, me: u32, msg: In, own: &mpsc::Sender<Arc<str>>) -> bool {
-    let mut rooms = app.rooms.lock().unwrap();
-    let Some(room) = rooms.get_mut(id) else { return false };
+fn handle(app: &App, me: u32, msg: In, own: &mpsc::Sender<Arc<str>>) -> bool {
+    let mut room = app.room.lock().unwrap();
     let reply = |v: serde_json::Value| own.try_send(v.to_string().into()).is_ok();
     match msg {
         In::Join { .. } => false,
@@ -417,11 +374,32 @@ mod tests {
     }
 
     #[test]
-    fn room_codes_and_names() {
-        assert!(good_room("abcdefghij0123456789"));
-        assert!(!good_room("../../etc/passwd0000"));
-        assert!(!good_room("short"));
+    fn names_are_cleaned() {
         assert_eq!(clean_name(" \u{7}Quinn "), "Quinn");
         assert_eq!(clean_name("  "), "Guest");
+    }
+
+    #[test]
+    fn copies_thin_out_to_one_a_day() {
+        let every_ten_minutes: Vec<u64> = (0..90 * 144).map(|i| i * 600).collect();
+        let gone: HashSet<u64> = surplus(every_ten_minutes.clone()).into_iter().collect();
+        let kept: Vec<u64> = every_ten_minutes.into_iter().filter(|t| !gone.contains(t)).collect();
+        assert_eq!(kept.len(), KEEP_COPIES + KEEP_DAYS - 1);
+        assert_eq!(kept[0], 30 * 86_400 + 143 * 600);
+        assert!(surplus(vec![1, 2, 3]).is_empty());
+    }
+
+    #[test]
+    fn a_changed_board_is_copied_once() {
+        let dir = std::env::temp_dir().join(format!("routebook-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        back_up(&dir).unwrap(); // no board yet
+        std::fs::write(dir.join("board.json"), "{\"a\":1}").unwrap();
+        back_up(&dir).unwrap();
+        back_up(&dir).unwrap();
+        let copies: Vec<_> = std::fs::read_dir(dir.join("history")).unwrap().flatten().collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(std::fs::read_to_string(copies[0].path()).unwrap(), "{\"a\":1}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

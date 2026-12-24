@@ -1,5 +1,5 @@
 [Unit]
-Description=Live sessions for Quinn's Routebook (athion.me/routebook)
+Description=The shared board of Quinn's Routebook (athion.me/routebook)
 After=network.target
 
 [Service]

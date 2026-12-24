@@ -17,8 +17,8 @@ This repository serves only:
 - the Prime authentication and media proxy APIs;
 - a small public status page;
 - Quinn's Routebook (`/routebook`, open to anyone): Quinn's file in `content/routebook/index.html`
-  with `touch.js` (phones) and `live.js` (live sessions), and `services/routebook`, the small Rust
-  WebSocket server those sessions use; and
+  with `touch.js` (phones) and `live.js` (the shared board), and `services/routebook`, the small Rust
+  WebSocket server it uses; and
 - health checks.
 
 Minecraft content lives at `minecraft.athion.me`. Prime lives at
@@ -83,12 +83,20 @@ Deployments should:
 Secrets belong only in the production environment file or secret manager. No
 passwords, API keys, tokens, or private keys belong in this repository.
 
-### Routebook live sessions
+### Routebook's shared board
 
 `routebook-live.service` (`services/routebook/routebook-live.service`) listens on 127.0.0.1:3002;
-Caddy sends `/ws/routebook` on athion.me to it. Boards are JSON files in `/var/lib/routebook`,
-deleted 30 days after their last change. Whoever has a session's link can edit it. After a change
-in `services/routebook`:
+Caddy sends `/ws/routebook` on athion.me to it. Everyone on the page shares one board,
+`/var/lib/routebook/board.json`. Anyone can edit or empty it, so copies are set aside in
+`/var/lib/routebook/history/` (named by Unix time): every ten minutes while it changes for the
+newest 144, then one a day for 60 days. To bring one back (open pages follow by themselves):
+
+```sh
+cd /var/lib/routebook && ls -l history/ && systemctl stop routebook-live
+cat history/<time>.json > board.json && systemctl start routebook-live
+```
+
+After a change in `services/routebook`:
 
 ```sh
 runuser -u athion -- bash -c 'cd /opt/athion/app/services/routebook && ~/.cargo/bin/cargo build --release --locked'

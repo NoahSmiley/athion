@@ -1,8 +1,9 @@
-// Live sessions for Quinn's Routebook: one board, everyone's cursor. Athion's addition, added to
-// the end of index.html by src/app/routebook/route.ts, so Quinn's file stays as Quinn made it.
-// It shares that file's globals (state, render, persist, layout, ...) and talks to
-// services/routebook. Shared: drawings, heroes, labels, waves and structures. Private to each
-// person: notes, handwriting, marker sizes, the flipped view, zoom and layers.
+// The shared board of Quinn's Routebook: everyone who opens the page is on the same one, with each
+// other's cursor. Athion's addition, added to the end of index.html by src/app/routebook/route.ts,
+// so Quinn's file stays as Quinn made it. It shares that file's globals (state, render, persist,
+// layout, ...) and talks to services/routebook. Shared: drawings, heroes, labels, waves and
+// structures. Private to each person: notes, handwriting, marker sizes, the flipped view, zoom and
+// layers.
 (() => {
 'use strict'
 if (typeof state !== 'object' || typeof persist !== 'function' || typeof render !== 'function' || typeof past !== 'object') return
@@ -11,16 +12,18 @@ const COLORS = ['#ff9d5c', '#5cc8ff', '#a4e25f', '#e59bff', '#ffd84d', '#ff8297'
 const MAP = 2200
 const BATCH = 200000 // characters in one message; the server takes 512 KB
 const FRAME = 33 // ms between messages while something moves
-const NAME_KEY = 'routebook.name'
+const NAME_KEY = 'routebook.name', GUEST_KEY = 'routebook.guest'
 
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el }
 const code = n => { const abc = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; while (s.length < n) for (const b of crypto.getRandomValues(new Uint8Array(n))) if (b < abc.length * 4 && s.length < n) s += abc[b % abc.length]; return s }
 const stored = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v) } catch { return null } }
 
-let room = (location.hash.match(/^#live=([A-Za-z0-9]{16,40})$/) || [])[1] || null
+const guest = stored(GUEST_KEY) || 'Guest ' + (10 + Math.floor(Math.random() * 90))
+const firstVisit = !stored(GUEST_KEY)
+stored(GUEST_KEY, guest)
 let myName = stored(NAME_KEY) || ''
-let me = null, ws = null, ready = false, welcomed = false, host = false, tries = 0, retry = 0, beat = 0, heard = 0
-let personal = null // this person's own board, as it was before the session
+let me = null, ws = null, ready = false, welcomed = false, tries = 0, retry = 0, beat = 0, heard = 0
+let personal = JSON.parse(JSON.stringify(state)) // this browser's own board, from before there was a shared one
 let seq = 0, timer = 0
 const known = new Map() // key -> JSON: what the shared board holds, our own changes included
 const unacked = new Map() // key -> { n, v }: our changes the server hasn't confirmed
@@ -61,7 +64,7 @@ function snapshot() {
   return now
 }
 
-// Everyone with the link can write to the board, so nothing from it is used unchecked.
+// Anyone can write to the board, so nothing from it is used unchecked.
 const num = (v, lo, hi) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw 0; return Math.min(hi, Math.max(lo, v)) }
 const ink = v => { if (typeof v !== 'string' || !/^#[0-9a-f]{3,8}$/i.test(v)) throw 0; return v }
 function points(p) {
@@ -136,7 +139,7 @@ function apply(changes) {
 
 /** Finds what changed here since last time and sends it. */
 function flush() {
-  if (!room || !welcomed) return
+  if (!welcomed) return
   const now = snapshot(), changes = [], drawing = active()
   // Lines overlap in the order they were begun, on every screen.
   const order = state.map.filter(s => s !== drawing).sort(byTime)
@@ -162,14 +165,13 @@ function send(changes) {
   }
   out()
 }
-function soon() { if (room && !timer) timer = setTimeout(() => { timer = 0; flush(); present() }, FRAME) }
+function soon() { if (!timer) timer = setTimeout(() => { timer = 0; flush(); present() }, FRAME) }
 
 // ---- Hooks into the board ----
 
-const persistOwn = persist, renderOwn = render, layoutOwn = layout, historyOwn = historyStep
+const renderOwn = render, layoutOwn = layout, historyOwn = historyStep
 persist = () => {
-  if (!room) return persistOwn()
-  // In a session, keep this person's own board as it was and save only their private parts.
+  // The shared part lives on the server; this browser keeps only the private parts.
   stored(key, JSON.stringify({ ...personal, pad: state.pad, text: state.text, flipped: state.flipped, defaultBg: state.defaultBg }))
   soon()
 }
@@ -183,7 +185,7 @@ render = el => {
 layout = () => { layoutOwn(); place() }
 addEventListener('resize', () => place())
 historyStep = back => {
-  if (room && target === map && !(back ? past : future).map.length) return
+  if (target === map && !(back ? past : future).map.length) return
   historyOwn(back)
 }
 let frame = 0
@@ -209,7 +211,6 @@ function present(force) {
   ws.send('{"t":"p","d":' + text + '}')
 }
 addEventListener('pointermove', e => {
-  if (!room) return
   const v = view.getBoundingClientRect()
   const inside = e.clientX >= v.left && e.clientX <= v.right && e.clientY >= v.top && e.clientY <= v.bottom
   mine = inside ? coords(e).map(r1) : null
@@ -289,17 +290,17 @@ function dropPeers() { for (const p of peers.values()) p.el.remove(); peers.clea
 function connect() {
   clearTimeout(retry)
   const s = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/routebook')
-  s.onopen = () => s.send(JSON.stringify({ t: 'join', room, name: myName, create: host || welcomed }))
+  s.onopen = () => s.send(JSON.stringify({ t: 'join', name: myName || guest }))
   s.onmessage = e => { if (s === ws) { heard = Date.now(); hear(JSON.parse(e.data)) } }
   s.onclose = () => {
-    if (s !== ws || !room) return
+    if (s !== ws) return
     ready = false; clearInterval(beat)
     dropPeers(); draw()
     retry = setTimeout(connect, Math.min(15000, 400 * 2 ** tries++) * (.7 + Math.random() * .6))
     show()
   }
 }
-function wake() { if (room && !ready && ws?.readyState !== WebSocket.CONNECTING && ws?.readyState !== WebSocket.OPEN) { tries = 0; connect() } }
+function wake() { if (!ready && ws?.readyState !== WebSocket.CONNECTING && ws?.readyState !== WebSocket.OPEN) { tries = 0; connect() } }
 addEventListener('online', wake)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wake() })
 
@@ -309,18 +310,13 @@ function hear(m) {
     if (again) flush() // what changed here while the connection was down
     me = m.you; ready = true; tries = 0; sent = ''
     dropPeers(); m.peers.forEach(addPeer)
-    if (m.created) {
-      // A new board: everything here goes on it.
-      welcomed = true; known.clear(); unacked.clear(); flush()
-    } else {
-      welcomed = true
-      const doc = new Map(Object.entries(m.doc))
-      for (const k of known.keys()) if (!doc.has(k)) doc.set(k, null)
-      apply(doc)
-      const mineStill = [...unacked].map(([k, { v }]) => [k, v])
-      unacked.clear(); send(mineStill)
-    }
-    host = false
+    welcomed = true
+    const doc = new Map(Object.entries(m.doc))
+    for (const k of known.keys()) if (!doc.has(k)) doc.set(k, null)
+    apply(doc)
+    const mineStill = [...unacked].map(([k, { v }]) => [k, v])
+    unacked.clear(); send(mineStill)
+    flush() // what was drawn before the first connection was there
     clearInterval(beat)
     beat = setInterval(() => {
       if (Date.now() - heard > 32000) ws.close()
@@ -343,36 +339,27 @@ function hear(m) {
   } else if (m.t === 'full') {
     notifyBoard('This board is full. Erase some drawings to add more.')
     unacked.clear(); ws.close() // comes back with the board as everyone else has it
-  } else if (m.t === 'busy') notifyBoard('This session is full right now. Trying again.')
-  else if (m.t === 'gone') {
-    room = null; ws.close()
-    history.replaceState(null, '', location.pathname)
-    Object.assign(state, personal); personal = null
-    syncBuildings(); background(); refreshRoster(); readWave(); show()
-    if (liveBox.open) liveBox.close()
-    notifyBoard('That session has ended. This is your own board.')
-  }
+  } else if (m.t === 'busy') notifyBoard('Too many people are here right now. Trying again.')
 }
 
-const shared = () => ({ map: [], markers: [], labels: [], waves: [null, null, null], fallen: {} })
-const copy = o => JSON.parse(JSON.stringify(o))
-function begin() {
-  room = code(22); host = true
-  personal = copy(state)
-  history.replaceState(null, '', '#live=' + room)
-  connect(); show()
+/** A board someone made here before the board was shared: they can add it, once. */
+const hasOwn = () => !!(personal.map?.length || personal.markers?.length || personal.labels?.length || personal.waves?.some(p => p !== null) || Object.keys(personal.fallen ?? {}).length)
+const empty = () => ({ map: [], markers: [], labels: [], waves: [null, null, null], fallen: {} })
+function addOwn() {
+  remember('map')
+  for (const s of personal.map ?? []) state.map.push({ ...s, id: undefined, t: undefined })
+  for (const m of personal.markers ?? []) if (!state.markers.some(o => o.name === m.name)) state.markers.push(m)
+  for (const m of personal.labels ?? []) state.labels.push({ ...m, id: undefined, t: undefined })
+  personal.waves?.forEach((p, i) => { state.waves[i] ??= p })
+  Object.assign(state.fallen, personal.fallen)
+  Object.assign(personal, empty())
+  normalizeStructures(); syncBuildings(); background(); refreshRoster(); readWave(); persist()
 }
-function leave() {
-  room = null; ws?.close()
-  history.replaceState(null, '', location.pathname)
-  location.reload() // back to this person's own board, from their browser
-}
-addEventListener('hashchange', () => location.reload())
 
 // ---- Header button and dialog ----
 
 document.head.append(make('style', { textContent: `
-#liveBtn{border-color:#ffbb79;color:#ffbb79;white-space:nowrap}#liveBtn.on{color:#231f1d}
+#liveBtn{border-color:#ffbb79;color:#ffbb79;white-space:nowrap;font-variant-numeric:tabular-nums}#liveBtn.on{color:#231f1d}
 #liveFaces{display:flex}#liveFaces button{width:28px;height:28px;padding:0;margin-left:-6px;border-radius:50%;border:2px solid #10181a;color:#10181a;font:700 12px system-ui;background:var(--c)}
 .liveCursor{position:absolute;left:0;top:0;z-index:1;pointer-events:none;will-change:transform}.liveCursor[hidden]{display:none}.liveCursor svg{display:block;margin:-2px 0 0 -2px}
 .liveCursor span{position:absolute;left:15px;top:17px;background:var(--c);color:#10181a;font:600 12px/1 system-ui;padding:5px 8px;border-radius:3px 9px 9px 9px;white-space:nowrap}
@@ -387,67 +374,43 @@ document.head.append(make('style', { textContent: `
 const liveBtn = make('button', { id: 'liveBtn', onclick: () => open() })
 const liveFaces = make('div', { id: 'liveFaces' })
 document.getElementById('present').before(liveFaces, liveBtn)
-const title = make('h2'), about = make('p')
-const nameIn = make('input', { maxLength: 24, autocomplete: 'off', placeholder: 'So people know which cursor is yours', value: myName })
-const linkIn = make('input', { readOnly: true, onclick() { this.select() } })
-const linkLabel = make('label', {}, 'Link to this session', linkIn)
+const nameIn = make('input', { maxLength: 24, autocomplete: 'off', placeholder: guest, value: myName })
 const people = make('ul', { id: 'livePeople' })
-const main1 = make('button', { className: 'on' }), quit = make('button', { type: 'button', textContent: 'Leave' }), keep = make('button', { type: 'button', textContent: 'Save to mine' })
-const form = make('form', {}, title, about, make('label', {}, 'Your name', nameIn), linkLabel, people, make('div', { className: 'row' }, quit, keep, main1))
+const bring = make('button', { type: 'button', textContent: 'Add my old board' })
+const form = make('form', {}, make('h2', { textContent: "Who's here" }), make('p', { textContent: 'Everyone who opens this page shares one board. Anything you change, everyone sees. Your notes stay private.' }),
+  make('label', {}, 'Your name', nameIn), people, make('div', { className: 'row' }, bring, make('button', { className: 'on', textContent: 'Done' })))
 const liveBox = make('dialog', { id: 'liveBox' }, form)
 liveBox.onkeydown = e => e.stopPropagation()
 liveBox.onclick = e => { if (e.target === liveBox) liveBox.close() }
 document.body.append(liveBox)
 
-let joining = false
-const link = () => location.origin + location.pathname + '#live=' + room
 function saveName() {
   const n = nameIn.value.trim().slice(0, 24)
   if (n === myName) return
   myName = n; stored(NAME_KEY, n)
-  if (me) me.name = n || 'Guest'
-  if (ready) ws.send(JSON.stringify({ t: 'name', name: n }))
+  if (me) me.name = n || guest
+  if (ready) ws.send(JSON.stringify({ t: 'name', name: n || guest }))
   show()
 }
 nameIn.onchange = saveName
-liveBox.onclose = () => { joining = false; saveName(); show() }
-function copyLink() {
-  const done = () => notifyBoard('Link copied. Anyone who opens it can edit this board.')
-  const byHand = () => { linkIn.focus(); linkIn.select() }
-  try { navigator.clipboard.writeText(link()).then(done, byHand) } catch { byHand() }
-}
-form.onsubmit = e => {
-  e.preventDefault(); saveName()
-  if (joining) return liveBox.close()
-  if (!room) begin()
-  copyLink()
-}
-quit.onclick = leave
-keep.onclick = () => {
-  if (!confirm('Replace your own board with a copy of this one?')) return
-  personal = copy(state); persist()
-  notifyBoard('Saved. It opens at athion.me/routebook.')
-}
-function open(join) {
-  joining = !!join; show()
-  if (!liveBox.open) liveBox.showModal()
-  if (joining || !room) nameIn.focus()
+liveBox.onclose = () => { saveName(); show() }
+form.onsubmit = e => { e.preventDefault(); liveBox.close() }
+bring.onclick = () => { addOwn(); liveBox.close(); notifyBoard('Your old board is on the shared one') }
+function open() { show(); if (!liveBox.open) liveBox.showModal() }
+const clearOwn = clearBtn.onclick
+clearBtn.onclick = () => {
+  if (target !== map) return clearOwn()
+  if (drag || !state.map.length || !confirm('Clear everyone\'s drawings from the shared board?')) return
+  remember('map'); state.map = []; render(map); persist()
 }
 function show() {
   const n = peers.size + 1
-  liveBtn.textContent = !room ? 'Share live' : ready ? 'Live · ' + n : 'Connecting…'
-  liveBtn.classList.toggle('on', !!room && ready)
-  if (room) save.textContent = ready ? 'Live session' : 'Connecting…'
-  else save.textContent = 'Local board'
-  title.textContent = joining ? 'Join the session' : room ? 'Live session' : 'Share live'
-  about.textContent = joining ? "You'll see everyone's cursor and drawings, and they'll see yours."
-    : room ? 'Anyone with the link can see and edit this board. Your notes stay private.'
-    : "Plan on one board together. Everyone who opens your link sees each other's cursor and drawings, and can edit. Your notes stay private."
-  linkLabel.hidden = people.hidden = !room || joining
-  quit.hidden = keep.hidden = !room || joining
-  main1.textContent = joining ? 'Join' : room ? 'Copy link' : 'Start and copy link'
-  if (room) linkIn.value = link()
-  const everyone = me && room && ready ? [me, ...peers.values()] : []
+  liveBtn.textContent = ready ? 'Live · ' + n : 'Connecting…'
+  liveBtn.title = "Who's here, and your name"
+  liveBtn.classList.toggle('on', ready)
+  save.textContent = ready ? 'Shared board' : 'Connecting…'
+  bring.hidden = !ready || !hasOwn()
+  const everyone = me && ready ? [me, ...peers.values()] : []
   people.replaceChildren(...everyone.map(p => {
     const b = make('button', { type: 'button', textContent: p.name + (p === me ? ' (you)' : ''), disabled: p === me, title: p === me ? '' : 'Go to ' + p.name + "'s cursor", onclick: () => goTo(p) })
     b.style.setProperty('--c', COLORS[p.color % COLORS.length])
@@ -460,12 +423,9 @@ function show() {
   }))
 }
 
-if (room) {
-  personal = copy(state)
-  Object.assign(state, shared())
-  syncBuildings(); background(); refreshRoster()
-  connect()
-  if (!myName) open(true)
-}
-show()
+Object.assign(state, empty())
+syncBuildings(); background(); refreshRoster(); readWave()
+if (location.hash) history.replaceState(null, '', location.pathname)
+connect(); show()
+if (firstVisit) notifyBoard('Everyone here shares this board. Tap Live to add your name.')
 })()

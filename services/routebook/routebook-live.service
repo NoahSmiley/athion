@@ -1,0 +1,21 @@
+[Unit]
+Description=Live sessions for Quinn's Routebook (athion.me/routebook)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/routebook-live
+DynamicUser=yes
+StateDirectory=routebook
+Restart=always
+RestartSec=2
+MemoryMax=400M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

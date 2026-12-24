@@ -15,7 +15,10 @@ This repository serves only:
   Athion stores Flux's DM vault without being able to open it (`docs/PASSWORD_VAULT.md`,
   migration 0022);
 - the Prime authentication and media proxy APIs;
-- a small public status page; and
+- a small public status page;
+- Quinn's Routebook (`/routebook`, open to anyone): Quinn's file in `content/routebook/index.html`
+  with `touch.js` (phones) and `live.js` (live sessions), and `services/routebook`, the small Rust
+  WebSocket server those sessions use; and
 - health checks.
 
 Minecraft content lives at `minecraft.athion.me`. Prime lives at
@@ -79,6 +82,20 @@ Deployments should:
 
 Secrets belong only in the production environment file or secret manager. No
 passwords, API keys, tokens, or private keys belong in this repository.
+
+### Routebook live sessions
+
+`routebook-live.service` (`services/routebook/routebook-live.service`) listens on 127.0.0.1:3002;
+Caddy sends `/ws/routebook` on athion.me to it. Boards are JSON files in `/var/lib/routebook`,
+deleted 30 days after their last change. Whoever has a session's link can edit it. After a change
+in `services/routebook`:
+
+```sh
+runuser -u athion -- bash -c 'cd /opt/athion/app/services/routebook && ~/.cargo/bin/cargo build --release --locked'
+install -m 755 /opt/athion/app/services/routebook/target/release/routebook-live /usr/local/bin/
+systemctl restart routebook-live   # open boards reconnect by themselves
+curl -s http://127.0.0.1:3002/health
+```
 
 ## Deploying the password change (migration 0022)
 

@@ -4,7 +4,7 @@ import path from "node:path";
 
 // athion.me/routebook: Quinn's Routebook, a Deadlock strategy board. It is one self-contained
 // HTML file, served exactly as Quinn made it (content/routebook; to update it, replace the file).
-// It lives outside public/ because the proxy doesn't check sign-in on paths with a file extension.
+// Open without an account (PUBLIC_PATHS in src/proxy.ts), and kept out of search engines.
 //
 // It has its own Content-Security-Policy in place of the site's (src/proxy.ts leaves it to this
 // route): only the file's own script runs, by its hash, and the page can't make any request.

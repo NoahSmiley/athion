@@ -17,8 +17,8 @@ This repository serves only:
 - the Prime authentication and media proxy APIs;
 - a small public status page;
 - Quinn's Routebook (`/routebook`, open to anyone): Quinn's file in `content/routebook/index.html`
-  with `touch.js` (phones) and `live.js` (the shared board), and `services/routebook`, the small Rust
-  WebSocket server it uses; and
+  with the files `src/app/routebook/route.ts` lists (looks, drawing, phones, shared plans, controls),
+  the game's art in `public/routebook`, and `services/routebook`, the small Rust WebSocket server; and
 - health checks.
 
 Minecraft content lives at `minecraft.athion.me`. Prime lives at
@@ -83,13 +83,20 @@ Deployments should:
 Secrets belong only in the production environment file or secret manager. No
 passwords, API keys, tokens, or private keys belong in this repository.
 
-### Routebook's shared board
+### Routebook's shared plans
 
 `routebook-live.service` (`services/routebook/routebook-live.service`) listens on 127.0.0.1:3002;
-Caddy sends `/ws/routebook` on athion.me to it. Everyone on the page shares one board,
-`/var/lib/routebook/board.json`. Anyone can edit or empty it, so copies are set aside in
-`/var/lib/routebook/history/` (named by Unix time): every ten minutes while it changes for the
-newest 144, then one a day for 60 days. To bring one back (open pages follow by themselves):
+Caddy sends `/ws/routebook` on athion.me to it. Everyone on the page shares the same plans,
+`/var/lib/routebook/board.json`. Anyone can edit or empty them, so copies are set aside in
+`/var/lib/routebook/history/` (named by Unix time): every three minutes while they change for the
+newest 200, then one a day for 60 days.
+
+The owner locks plans and brings copies back on the page itself, under Plans. A browser becomes the
+owner's by opening `https://athion.me/routebook#owner=<key>` once; the key is `ROUTEBOOK_OWNER` in
+`/etc/routebook.env` (root only). To print the link: `sed 's|.*=|https://athion.me/routebook#owner=|'
+/etc/routebook.env`. To take it back from everyone, change the key and restart the service.
+
+To bring a copy back by hand (open pages follow by themselves):
 
 ```sh
 cd /var/lib/routebook && ls -l history/ && systemctl stop routebook-live

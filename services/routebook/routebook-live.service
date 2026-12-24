@@ -1,10 +1,12 @@
 [Unit]
-Description=The shared board of Quinn's Routebook (athion.me/routebook)
+Description=The shared plans of Quinn's Routebook (athion.me/routebook)
 After=network.target
 
 [Service]
 ExecStart=/usr/local/bin/routebook-live
 DynamicUser=yes
+# ROUTEBOOK_OWNER=<key>: whoever opens the page with #owner=<key> can lock plans and bring copies back.
+EnvironmentFile=-/etc/routebook.env
 StateDirectory=routebook
 Restart=always
 RestartSec=2

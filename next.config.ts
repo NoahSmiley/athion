@@ -20,6 +20,11 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: securityHeaders,
       },
+      {
+        // The Routebook's lettering and art: a changed file gets a new name.
+        source: "/routebook/:file+",
+        headers: [{ key: "Cache-Control", value: "public, max-age=2592000" }],
+      },
     ];
   },
 };

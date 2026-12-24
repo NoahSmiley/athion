@@ -1,5 +1,9 @@
-//! The shared board: a map of keys to JSON values, last write wins, in the order the server sees
+//! The shared Routebook: a map of keys to JSON values, last write wins, in the order the server sees
 //! the writes. The server never looks inside a value; the page checks each one before drawing it.
+//!
+//! Keys say which plan they belong to, which is all the server needs to know to lock one:
+//!   P/<plan>           the plan's name         Q/<plan>.<step>    a step's name, order and time
+//!   K/<plan>           there when it's locked  <plan>.<step>/...  what is drawn on that step
 
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
@@ -9,10 +13,10 @@ use tokio::sync::mpsc;
 pub type Doc = BTreeMap<String, Box<RawValue>>;
 
 pub const MAX_PEERS: usize = 60;
-const MAX_KEYS: usize = 8_000;
+const MAX_KEYS: usize = 20_000;
 const MAX_KEY_LEN: usize = 80;
 const MAX_VALUE_LEN: usize = 256 * 1024;
-const MAX_DOC_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DOC_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct Peer {
     pub id: u32,
@@ -32,6 +36,21 @@ pub struct Room {
 pub enum SetError {
     BadKey,
     Full,
+    Locked,
+}
+
+/// The plan a key belongs to, or None for a key that means nothing here.
+pub fn plan_of(key: &str) -> Option<&str> {
+    let (head, rest) = key.split_once('/')?;
+    let place = if matches!(head, "P" | "Q" | "K") { rest } else { head };
+    let plan = place.split('.').next().unwrap_or_default();
+    let good = (1..=16).contains(&plan.len()) && plan.bytes().all(|b| b.is_ascii_alphanumeric());
+    good.then_some(plan)
+}
+
+/// Boards from before there were plans: everything on them goes on the first step of the first plan.
+pub fn upgrade(doc: Doc) -> Doc {
+    doc.into_iter().map(|(k, v)| if k.contains('/') { (k, v) } else { (format!("main.1/{k}"), v) }).collect()
 }
 
 impl Room {
@@ -41,14 +60,15 @@ impl Room {
     }
 
     /// Applies a batch whole or not at all. A null value deletes its key.
-    pub fn set(&mut self, batch: &Doc) -> Result<(), SetError> {
+    pub fn set(&mut self, batch: &Doc, owner: bool) -> Result<(), SetError> {
         let (mut bytes, mut keys) = (self.bytes, self.doc.len());
         for (k, v) in batch {
             let good = !k.is_empty()
                 && k.len() <= MAX_KEY_LEN
                 && k.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
-            if !good {
-                return Err(SetError::BadKey);
+            let Some(plan) = plan_of(k).filter(|_| good) else { return Err(SetError::BadKey) };
+            if !owner && (k.starts_with("K/") || self.doc.contains_key(&format!("K/{plan}"))) {
+                return Err(SetError::Locked);
             }
             if v.get().len() > MAX_VALUE_LEN {
                 return Err(SetError::Full);
@@ -76,6 +96,14 @@ impl Room {
         self.bytes = bytes;
         self.dirty = true;
         Ok(())
+    }
+
+    /// What to set to turn this board into `then`.
+    pub fn changes_to(&self, then: &Doc) -> Doc {
+        let gone = self.doc.keys().filter(|k| !then.contains_key(*k));
+        let mut batch: Doc = gone.map(|k| (k.clone(), RawValue::from_string("null".into()).expect("json"))).collect();
+        batch.extend(then.iter().filter(|(k, v)| self.doc.get(*k).is_none_or(|o| o.get() != v.get())).map(|(k, v)| (k.clone(), v.clone())));
+        batch
     }
 
     /// The first color nobody here is using.
@@ -110,18 +138,48 @@ mod tests {
     #[test]
     fn last_write_wins_and_null_deletes() {
         let mut r = Room::new(Doc::new());
-        r.set(&doc(r#"{"a":1,"b":{"x":2}}"#)).unwrap();
-        r.set(&doc(r#"{"a":3,"b":null,"never":null}"#)).unwrap();
-        assert_eq!(serde_json::to_string(&r.doc).unwrap(), r#"{"a":3}"#);
-        assert_eq!(r.bytes, 2);
+        r.set(&doc(r#"{"m.1/a":1,"m.1/b":{"x":2}}"#), false).unwrap();
+        r.set(&doc(r#"{"m.1/a":3,"m.1/b":null,"m.1/c":null}"#), false).unwrap();
+        assert_eq!(serde_json::to_string(&r.doc).unwrap(), r#"{"m.1/a":3}"#);
+        assert_eq!(r.bytes, 6);
     }
 
     #[test]
     fn a_bad_batch_changes_nothing() {
-        let mut r = Room::new(doc(r#"{"a":1}"#));
-        assert_eq!(r.set(&doc(r#"{"a":2,"":1}"#)), Err(SetError::BadKey));
-        assert_eq!(r.set(&doc("{\"a\":2,\"b\\n\":1}")), Err(SetError::BadKey));
-        assert_eq!(serde_json::to_string(&r.doc).unwrap(), r#"{"a":1}"#);
+        let mut r = Room::new(doc(r#"{"m.1/a":1}"#));
+        for bad in [r#"{"m.1/a":2,"":1}"#, "{\"m.1/a\":2,\"m.1/b\\n\":1}", r#"{"m.1/a":2,"loose":1}"#, r#"{"m.1/a":2,"../x":1}"#] {
+            assert_eq!(r.set(&doc(bad), true), Err(SetError::BadKey), "{bad}");
+        }
+        assert_eq!(serde_json::to_string(&r.doc).unwrap(), r#"{"m.1/a":1}"#);
+    }
+
+    #[test]
+    fn only_the_owner_changes_a_locked_plan() {
+        let mut r = Room::new(doc(r#"{"m.1/a":1,"x.1/a":1}"#));
+        assert_eq!(r.set(&doc(r#"{"K/m":true}"#), false), Err(SetError::Locked));
+        r.set(&doc(r#"{"K/m":true}"#), true).unwrap();
+        for no in [r#"{"m.1/a":2}"#, r#"{"P/m":{"n":"x"}}"#, r#"{"Q/m.1":null}"#, r#"{"K/m":null}"#, r#"{"x.1/a":2,"m.2/a":2}"#] {
+            assert_eq!(r.set(&doc(no), false), Err(SetError::Locked), "{no}");
+        }
+        r.set(&doc(r#"{"x.1/a":2}"#), false).unwrap();
+        r.set(&doc(r#"{"m.1/a":2,"K/m":null}"#), true).unwrap();
+        r.set(&doc(r#"{"m.1/a":3}"#), false).unwrap();
+    }
+
+    #[test]
+    fn old_boards_become_the_first_plan() {
+        let new = upgrade(doc(r#"{"s:abc":1,"f:Enemy Blue Walker":true,"P/x":{}}"#));
+        assert_eq!(serde_json::to_string(&new).unwrap(), r#"{"P/x":{},"main.1/f:Enemy Blue Walker":true,"main.1/s:abc":1}"#);
+    }
+
+    #[test]
+    fn changes_lead_from_one_board_to_another() {
+        let mut r = Room::new(doc(r#"{"m.1/a":1,"m.1/b":2,"m.1/c":3}"#));
+        let then = doc(r#"{"m.1/a":1,"m.1/b":9,"m.1/d":4}"#);
+        let batch = r.changes_to(&then);
+        assert_eq!(serde_json::to_string(&batch).unwrap(), r#"{"m.1/b":9,"m.1/c":null,"m.1/d":4}"#);
+        r.set(&batch, true).unwrap();
+        assert_eq!(serde_json::to_string(&r.doc).unwrap(), serde_json::to_string(&then).unwrap());
     }
 
     #[test]
@@ -129,13 +187,13 @@ mod tests {
         let mut r = Room::new(Doc::new());
         let big = format!("\"{}\"", "x".repeat(250_000));
         let mut n = 0;
-        while r.set(&doc(&format!("{{\"k{n}\":{big}}}"))).is_ok() {
+        while r.set(&doc(&format!("{{\"m.1/{n}\":{big}}}")), false).is_ok() {
             n += 1;
             assert!(n < 100);
         }
         assert!(r.bytes <= MAX_DOC_BYTES);
-        r.set(&doc(r#"{"k0":null}"#)).unwrap();
-        r.set(&doc(&format!("{{\"k0\":{big}}}"))).unwrap();
+        r.set(&doc(r#"{"m.1/0":null}"#), false).unwrap();
+        r.set(&doc(&format!("{{\"m.1/0\":{big}}}")), false).unwrap();
     }
 
     #[test]

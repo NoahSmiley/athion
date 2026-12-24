@@ -4,27 +4,32 @@ import path from "node:path";
 
 // athion.me/routebook: Quinn's Routebook, a Deadlock strategy board. Quinn's app is one
 // self-contained HTML file, content/routebook/index.html, kept as Quinn made it (to update it,
-// replace the file). This route puts Quinn's name on it and adds touch.js, a layout and controls for
-// phones, and live.js, the shared board, which talks to services/routebook.
+// replace the file). This route puts Quinn's name on it and adds, in this order:
+//   skin.css  Deadlock's look, with the game's lettering and art from public/routebook
+//   map.js    how the map, ink, heroes and waves are drawn, and how they move
+//   touch.js  phones and fingers
+//   live.js   the shared plans and everyone's cursors, through services/routebook
+//   ui.js     tools, steps, the shelf of plans, pings, following, presenting
 //
 // Open without an account (PUBLIC_PATHS in src/proxy.ts), and kept out of search engines.
 //
 // It has its own Content-Security-Policy in place of the site's (src/proxy.ts leaves it to this
 // route): only these scripts run, by their hashes, and the live session's socket is the only
 // connection the page can make, so its script can't use a signed-in visitor's session elsewhere
-// on athion.me.
+// on athion.me. Pictures and fonts come only from this site.
 const DIR = path.join(process.cwd(), "content/routebook");
 const SOCKETS = process.env.ROUTEBOOK_SOCKETS ?? "wss://athion.me/ws/routebook wss://www.athion.me/ws/routebook";
 
 async function build(): Promise<{ html: string; policy: string }> {
   // Browsers hash a script after turning CRLF into LF, so do the same here.
-  const [app, touch, live] = await Promise.all(
-    ["index.html", "touch.js", "live.js"].map(async (f) => (await readFile(path.join(DIR, f), "utf8")).replace(/\r\n?/g, "\n")),
+  const [app, skin, ...scripts] = await Promise.all(
+    ["index.html", "skin.css", "map.js", "touch.js", "live.js", "ui.js"].map(async (f) => (await readFile(path.join(DIR, f), "utf8")).replace(/\r\n?/g, "\n")),
   );
   const html = app
     .replace(/<title>[^<]*<\/title>/, "<title>Quinn's Routebook</title>")
     .replace("</span> ROUTEBOOK</b>", "</span> QUINN'S ROUTEBOOK</b>")
-    .replace(/<\/html>\s*$/, () => `<script>${touch}</script><script>${live}</script></html>`);
+    .replace("</style>", () => `</style><style>${skin}</style>`)
+    .replace(/<\/html>\s*$/, () => `${scripts.map((s) => `<script>${s}</script>`).join("")}</html>`);
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
     ([, code]) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`,
   );
@@ -32,7 +37,8 @@ async function build(): Promise<{ html: string; policy: string }> {
     "default-src 'none'",
     `script-src ${hashes.join(" ")}`,
     "style-src 'unsafe-inline'",
-    "img-src data: blob:",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
     `connect-src ${SOCKETS}`,
     "base-uri 'none'",
     "form-action 'none'",

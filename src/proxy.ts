@@ -112,6 +112,8 @@ export async function proxy(request: NextRequest) {
   }
 
   if (pathname.startsWith("/api/")) return NextResponse.next();
+  // The Routebook is one HTML file with its own, stricter policy (src/app/routebook/route.ts).
+  if (pathname === "/routebook") return NextResponse.next();
   return withCsp(request, (init) => NextResponse.next(init));
 }
 

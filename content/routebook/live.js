@@ -453,7 +453,7 @@ RB.place = place
 function addPeer({ id, name, color }) {
   const tag = make('span', { textContent: name }), pic = make('img', { alt: '', hidden: true })
   const el = make('div', { className: 'liveCursor', hidden: true })
-  el.innerHTML = '<svg width="20" height="22" viewBox="0 0 20 22"><path d="M2 2l5.2 16.5 3.4-6.6 7-2.6z" fill="var(--c)" stroke="#10130D" stroke-width="1.6" stroke-linejoin="round"/></svg>'
+  el.innerHTML = '<svg width="27" height="32" viewBox="0 0 200 240"><path d="M12 10V228Q58 208 76 166Q86 140 122 150Q156 158 194 134Z" fill="var(--c)" stroke="#0d0a08" stroke-width="17" stroke-linejoin="round"/><path d="M14 72L62 92L90 150M62 92L64 44" fill="none" stroke="#0d0a08" stroke-width="10" stroke-linecap="round"/></svg>' // the game's own pointer
   el.style.setProperty('--c', COLORS[color % COLORS.length])
   el.append(tag, pic); view.append(el)
   peers.set(id, { id, name, color, el, tag, pic, hero: '', to: null, spot: [0, 0], ink: null, at: '' })

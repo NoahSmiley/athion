@@ -36,12 +36,21 @@ const button = (name, words, onclick, title) => Object.assign(dress(make('button
 
 // ---- Header ----
 
+// The side panel is a page of the shop's catalogue: tabs down its edge, a torn strip across the top.
+const nav = document.querySelector('nav'), aside = nav.parentElement
+const page = make('div', { id: 'page' }, ...[...aside.children].filter(c => c !== nav)), strip = make('div', { id: 'strip', ariaHidden: 'true' }, make('strong'))
+aside.append(strip, page)
+
 const planBtn = make('button', { id: 'planBtn', title: 'All plans', onclick: () => openShelf() })
 document.querySelector('header b').after(planBtn)
 const faces = make('div', { id: 'liveFaces' }), liveBtn = make('button', { id: 'liveBtn', title: "Who's here, and your name", onclick: () => { paintPeople(); people.showModal() } })
 present.before(faces, liveBtn)
 dress(present, 'play', 'Present'); dress(download, 'download', 'Export', 'Save this step as a picture')
 for (const [b, i] of [[board, 'eye'], [wavesTab, 'lanes'], [heroesTab, 'player'], [notes, 'book'], [sizesTab, 'gear']]) dress(b, i, b.textContent)
+const TABS = [[board, 'eye'], [wavesTab, 'lanes'], [heroesTab, 'player'], [notes, 'book'], [sizesTab, 'gear']]
+let stamped = null
+const stampStrip = () => { const i = TABS.find(([b]) => b.classList.contains('on'))?.[1]; if (!i || i === stamped) return; stamped = i; strip.replaceChildren(icon(i), strip.querySelector('strong'), icon(i)); page.scrollTop = 0 }
+new MutationObserver(stampStrip).observe(nav, { attributes: true, subtree: true, attributeFilter: ['class'] }); stampStrip()
 
 // ---- Quinn's panels, in the game's words and colors: allies are cream, enemies red ----
 
@@ -49,7 +58,17 @@ const [ally, enemy] = newTeam.children
 ally.textContent = 'Allies'; enemy.textContent = 'Enemies'
 ally.style.color = teamInk.blue; enemy.style.color = teamInk.red
 station.querySelectorAll('p:last-child span').forEach((s, i) => { s.style.color = i ? teamInk.red : teamInk.blue })
-;[...lanePick.children].forEach((b, i) => { b.style.color = laneInk[i] })
+;[...lanePick.children].forEach((b, i) => { b.style.color = ''; b.style.setProperty('--coin', `url(/routebook/i/lane-${['yellow', 'blue', 'green'][i]}.svg)`) })
+const quinnsWave = readWave
+readWave = () => { quinnsWave(); waveSlider.style.setProperty('--lane', laneInk[lane]) }
+// The list of what the map shows, each with the very marker it turns on.
+for (const id of ['lanes', 'camps', 'vaults', 'boxes', 'boss', 'buffs', 'shops', 'underground', 'tunnels', 'underBoxes']) document.getElementById(id).parentElement.querySelector('i')?.replaceWith(RB.mark(id))
+elements.querySelector('div').replaceWith(make('div', { id: 'tiers' }, ...[1, 2, 3].map(n => make('span', {}, RB.mark('tier' + n), 'Tier ' + n))))
+if (!phone.matches) elements.open = true
+for (const [t, b] of controls) b.style.setProperty('--c', t.c)
+const quinnsSync = syncBuildings
+syncBuildings = () => { quinnsSync(); const n = Object.keys(state.fallen).length; defenseCount.textContent = 'Structures' + (n ? ' · ' + n + ' down' : '') }
+syncBuildings()
 ;['yellow', 'blue', 'green'].forEach((lane, i) => dress(jumps.children[i], 'lane-' + lane, lane[0].toUpperCase() + lane.slice(1) + ' lane').classList.add('lane'))
 dress(minus, 'minus', 'Zoom out'); dress(plus, 'plus', 'Zoom in'); dress(fit, 'fit', 'Fit the map'); focusMap.hidden = true
 const zoomer = document.querySelector('footer'); zoomer.classList.add('over'); zoomer.append(fit, plus, pct, minus)
@@ -60,6 +79,7 @@ const pathsBox = make('input', { type: 'checkbox', id: 'pathsBox', checked: stor
 RB.trails = pathsBox.checked
 pathsBox.onchange = () => { RB.trails = pathsBox.checked; stored('routebook.paths', pathsBox.checked ? '1' : '0'); RB.tick() }
 newTeam.after(make('label', { id: 'pathsRow' }, 'Show where heroes came from', pathsBox))
+for (const b of roster.children) { b.style.setProperty('--card', `url(${RB.card(b.title)})`); b.lastChild.replaceWith(make('em', { textContent: b.title })) }
 const quinnsRoster = refreshRoster
 refreshRoster = () => {
   quinnsRoster()
@@ -67,6 +87,7 @@ refreshRoster = () => {
     const m = state.markers[i]; if (!m) return
     row.children[0].title = (m.team === 'red' ? 'Enemy' : 'Ally') + ' · press to switch'
     row.children[1].textContent = m.ult ? 'Ult ready' : 'Ult down'; on(row.children[1], 'ready', m.ult); row.children[1].style.color = ''
+    row.style.setProperty('--head', `url(${RB.head(m.name)})`)
     row.lastChild.replaceChildren(icon('x'))
     if (m.r?.length > 1) row.children[1].after(make('button', { textContent: 'Clear path', onclick: () => { delete m.r; updateMarkers() } }))
   })
@@ -138,16 +159,17 @@ const HOLD = 420
 let press = null, wheel = null
 function openWheel(px, py, pt, held) {
   closeWheel()
-  const v = view.getBoundingClientRect(), names = Object.keys(RB.PINGS), R = 78
-  const cx = Math.max(R + 44, Math.min(v.width - R - 44, px - v.left)), cy = Math.max(R + 44, Math.min(v.height - R - 60, py - v.top))
+  const v = view.getBoundingClientRect(), names = Object.keys(RB.PINGS), R = 94
+  const cx = Math.max(R + 34, Math.min(v.width - R - 34, px - v.left)), cy = Math.max(R + 34, Math.min(v.height - R - 40, py - v.top))
   const el = make('div', { className: 'wheel over' }); el.style.left = cx + 'px'; el.style.top = cy + 'px'
   const word = make('b', { textContent: 'Ping' }), items = names.map((n, i) => {
-    const a = i / names.length * 2 * Math.PI - Math.PI / 2, b = make('button', { type: 'button', title: RB.PINGS[n], onclick: () => { RB.ping(n, pt); closeWheel() } }, icon('ping-' + n))
-    b.style.setProperty('--x', Math.cos(a) * R + 'px'); b.style.setProperty('--y', Math.sin(a) * R + 'px'); b.dataset.n = n; b.onpointerenter = () => aim(n); return b
+    const a = i / names.length * 2 * Math.PI - Math.PI / 2, b = make('button', { type: 'button', title: RB.PINGS[n], onclick: () => { RB.ping(n, pt); closeWheel() } }, icon('ping-' + n), make('span', { textContent: RB.PINGS[n] }))
+    b.style.setProperty('--dx', Math.cos(a)); b.style.setProperty('--dy', Math.sin(a)); b.dataset.n = n; b.onpointerenter = () => aim(n); return b
   })
-  const aim = n => { wheel.on = n; word.textContent = n ? RB.PINGS[n] : 'Ping'; for (const b of items) on(b, 'on', b.dataset.n === n) }
-  el.append(word, ...items); view.append(el)
-  wheel = { el, pt, held, on: null, aim, over(x1, y1) { const dx = x1 - v.left - cx, dy = y1 - v.top - cy; aim(Math.hypot(dx, dy) < 34 ? null : names[Math.round((Math.atan2(dy, dx) + Math.PI / 2 + 2 * Math.PI) / (2 * Math.PI) * names.length) % names.length]) } }
+  const wedge = make('i', { className: 'wedge', hidden: true })
+  const aim = n => { wheel.on = n; word.textContent = n ? RB.PINGS[n] : 'Ping'; wedge.hidden = !n; if (n) wedge.style.setProperty('--turn', names.indexOf(n) / names.length * 360 + 'deg'); for (const b of items) on(b, 'on', b.dataset.n === n) }
+  el.append(wedge, word, ...items); view.append(el)
+  wheel = { el, pt, held, on: null, aim, over(x1, y1) { const dx = x1 - v.left - cx, dy = y1 - v.top - cy; aim(Math.hypot(dx, dy) < 40 ? null : names[Math.round((Math.atan2(dy, dx) + Math.PI / 2 + 2 * Math.PI) / (2 * Math.PI) * names.length) % names.length]) } }
 }
 function closeWheel() { wheel?.el.remove(); wheel = null }
 RB.showPing = (type, pt, who) => {
@@ -284,9 +306,10 @@ const people = make('dialog', { id: 'liveBox' }, make('form', { method: 'dialog'
 people.onclose = () => RB.rename(nameBox.value)
 const whereabouts = p => { const [plan, step] = (p.at || '').split('.'), at = RB.plans().find(q => q.id === plan), steps = RB.steps(plan), i = steps.findIndex(s => s.id === step); return at ? at.name + (steps.length > 1 && i >= 0 ? ', ' + RB.stepName(steps[i], i).replace(/^Step/, 'step') : '') : '' }
 const follow = id => { people.close(); RB.follow(RB.following === id ? null : id) }
+const letter = name => [...name.replace(/^Guest /, '')][0]?.toUpperCase() ?? '?'
 function paintPeople() {
   const row = (p, mine) => {
-    const el = make('li', {}, make('s'), make('div', {}, make('strong', { textContent: p.name + (mine ? ' (you)' : '') }), make('small', { textContent: mine ? '' : (p.show ? 'Presenting ' : '') + whereabouts(p) + (p.f ? ' · follows you' : '') })))
+    const el = make('li', {}, make('s', { textContent: letter(p.name) }), make('div', {}, make('strong', { textContent: p.name + (mine ? ' (you)' : '') }), make('small', { textContent: mine ? '' : (p.show ? 'Presenting ' : '') + whereabouts(p) + (p.f ? ' · follows you' : '') })))
     el.style.setProperty('--c', RB.color(p)); if (!mine) el.append(make('button', { type: 'button', textContent: RB.following === p.id ? 'Stop' : 'Follow', onclick: () => follow(p.id) })); return el
   }
   list.replaceChildren(...(RB.me ? [row({ ...RB.me, name: RB.name || RB.guest }, true)] : []), ...[...RB.peers.values()].map(p => row(p)))
@@ -313,14 +336,14 @@ const copyPlan = () => { const p = RB.plans().find(p => p.id === RB.cur().plan);
 const rows = make('div', { id: 'plans' }), oldBtn = make('button', { type: 'button', textContent: 'Add my old board', title: 'The board you had in this browser before it was shared', onclick: () => { RB.addOwn(); shelf.close() } })
 const pastBtn = button('time_early', 'Earlier copies', () => openPast())
 const shelf = make('dialog', { id: 'shelf' }, make('div', { className: 'head' }, make('h2', { textContent: 'Plans' }), button('x', 'Close', () => shelf.close())), rows,
-  make('div', { className: 'foot' }, make('button', { type: 'button', className: 'main', textContent: 'New plan', onclick: () => { RB.addPlan('New plan'); paintShelf(); const n = rows.querySelector('.open input'); n?.select() } }), oldBtn, pastBtn))
+  make('div', { className: 'foot' }, make('button', { type: 'button', className: 'main', textContent: 'New plan', onclick: () => { RB.addPlan('New plan'); paintShelf(); const n = rows.querySelector('.open input'); n?.select() } }), oldBtn, pastBtn, make('button', { type: 'button', className: 'back', onclick: () => shelf.close() }, make('kbd', { textContent: 'Esc' }), 'Back')))
 function openShelf() { stop(); paintShelf(); shelf.showModal(); rows.querySelector('.open')?.scrollIntoView({ block: 'nearest' }) }
 function paintShelf() {
   const cur = RB.cur().plan; let typing = shelf.contains(document.activeElement) && document.activeElement.tagName === 'INPUT'
   if (typing) return
   rows.replaceChildren(...RB.plans().map(p => {
     const steps = RB.steps(p.id), open = p.id === cur, locked = RB.locked(p.id), here = [...RB.peers.values()].filter(q => q.at?.split('.')[0] === p.id)
-    const pic = make('canvas', { width: 168, height: 168 }); RB.thumb(pic, RB.read(p.id, steps[0].id))
+    const pic = make('canvas', { width: 258, height: 258 }); RB.thumb(pic, RB.read(p.id, steps[0].id))
     const sub = make('small', {}, (steps.length === 1 ? '1 step' : steps.length + ' steps') + (here.length ? ' · ' + here.slice(0, 3).map(q => q.name).join(', ') + (here.length > 3 ? ' and ' + (here.length - 3) + ' more' : '') : ''))
     const name = open && RB.canEdit() ? make('input', { value: p.name, maxLength: 40, title: 'Rename', enterKeyHint: 'done', onchange: e => RB.renamePlan(p.id, e.target.value), onkeydown: e => { if (e.key === 'Enter') e.target.blur() } }) : make('strong', { textContent: p.name })
     const el = make('div', { className: 'plan' + (open ? ' open' : '') }, pic, make('div', { className: 'what' }, name, sub))
@@ -369,7 +392,7 @@ function paint() {
   liveBtn.textContent = RB.ready() ? 'Live · ' + n : 'Connecting…'; on(liveBtn, 'on', RB.ready())
   planBtn.replaceChildren(make('span', { textContent: plan?.name ?? '' }), ...(plan && RB.locked(plan.id) ? [icon('lock')] : []), icon('down'))
   faces.replaceChildren(...[...RB.peers.values()].slice(0, 5).map(p => {
-    const b = make('button', { textContent: [...p.name.replace(/^Guest /, '')][0]?.toUpperCase() ?? '?', title: 'Follow ' + p.name, onclick: () => follow(p.id) })
+    const b = make('button', { textContent: letter(p.name), title: 'Follow ' + p.name, onclick: () => follow(p.id) })
     b.style.setProperty('--c', RB.color(p)); on(b, 'on', RB.following === p.id); return b
   }))
   paintSteps(); paintBanner(); if (people.open) paintPeople(); if (shelf.open) paintShelf()
@@ -378,12 +401,13 @@ function paint() {
 // ---- Room for the map between the controls. It glides when that changes. ----
 
 function room() {
-  if (past1) return { l: 10, t: 14, r: 10, b: phone.matches && !sideways.matches ? 240 : 170 }
+  const top = document.querySelector('header').offsetHeight, side = aside.offsetWidth
+  if (showing) return sideways.matches ? { l: 66, t: 8, r: 66, b: 72 } : phone.matches ? { l: 4, t: 60, r: 4, b: 150 } : { l: 84, t: 18, r: 84, b: 88 }
+  if (past1) return phone.matches ? { l: 10, t: top + 8, r: 10, b: sideways.matches ? 90 : 250 } : { l: 84, t: top, r: side + 66, b: 150 }
   const h = view.clientHeight, shut = document.body.classList.contains('shut')
-  if (showing) return sideways.matches ? { l: 66, t: 8, r: 66, b: 72 } : phone.matches ? { l: 4, t: 60, r: 4, b: 140 } : { l: 78, t: 14, r: 78, b: 84 }
-  if (sideways.matches) return shut ? { l: 330, t: 8, r: 124, b: 8 } : { l: 66, t: 62, r: 300, b: 8 }
-  if (phone.matches) return { l: 4, t: 62, r: 4, b: shut ? 126 : Math.min(h * .56, 430) + 4 }
-  return { l: 78, t: 14, r: 62, b: 78 }
+  if (sideways.matches) return shut ? { l: 300, t: 8, r: 124, b: 8 } : { l: 66, t: top + 4, r: side + 6, b: 8 }
+  if (phone.matches) return { l: 4, t: top + 58, r: 4, b: shut ? 128 : Math.min(h * .58, 450) + 4 }
+  return { l: 84, t: top - 4, r: side + 66, b: 82 }
 }
 let now = null, going = 0
 RB.insets = () => now ??= room()

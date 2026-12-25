@@ -6,6 +6,7 @@ import path from "node:path";
 // self-contained HTML file, content/routebook/index.html, kept as Quinn made it (to update it,
 // replace the file). This route puts Quinn's name on it and adds, in this order:
 //   skin.css  Deadlock's look, with the game's lettering and art from public/routebook
+//   shapes.js the city as shapes, traced from the game's pictures by scripts/routebook-trace.py
 //   map.js    how the map, ink, heroes and waves are drawn, and how they move
 //   touch.js  phones and fingers
 //   live.js   the shared plans and everyone's cursors, through services/routebook
@@ -23,11 +24,11 @@ const SOCKETS = process.env.ROUTEBOOK_SOCKETS ?? "wss://athion.me/ws/routebook w
 async function build(): Promise<{ html: string; policy: string }> {
   // Browsers hash a script after turning CRLF into LF, so do the same here.
   const [app, skin, ...scripts] = await Promise.all(
-    ["index.html", "skin.css", "map.js", "touch.js", "live.js", "ui.js"].map(async (f) => (await readFile(path.join(DIR, f), "utf8")).replace(/\r\n?/g, "\n")),
+    ["index.html", "skin.css", "shapes.js", "map.js", "touch.js", "live.js", "ui.js"].map(async (f) => (await readFile(path.join(DIR, f), "utf8")).replace(/\r\n?/g, "\n")),
   );
   const html = app
     .replace(/<title>[^<]*<\/title>/, '<title>Quinn\'s Routebook</title><link rel="icon" href="/routebook/eye.webp"><link rel="apple-touch-icon" href="/routebook/icon.png">')
-    .replace("</span> ROUTEBOOK</b>", "</span> QUINN'S ROUTEBOOK</b>")
+    .replace("</span> ROUTEBOOK</b>", "</span> Quinn's Routebook</b>")
     .replace("</style>", () => `</style><style>${skin}</style>`)
     .replace(/<\/html>\s*$/, () => `${scripts.map((s) => `<script>${s}</script>`).join("")}</html>`);
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
